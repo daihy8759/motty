@@ -223,6 +223,7 @@ func (state *State) restoreAfterHostDialog() {
 }
 
 func (state *State) activatePane(workspaceID layoutcore.WorkspaceID, paneID layoutcore.PaneID) bool {
+	state.markLocalListingStale()
 	previous := state.deck.ActivePane(workspaceID)
 	if !state.deck.ActivatePane(workspaceID, paneID) {
 		return false
@@ -246,6 +247,7 @@ func (state *State) activatePane(workspaceID layoutcore.WorkspaceID, paneID layo
 }
 
 func (state *State) activateWorkspace(id layoutcore.WorkspaceID) bool {
+	state.markLocalListingStale()
 	if !state.deck.ActivateWorkspace(id) {
 		return false
 	}
@@ -340,8 +342,20 @@ func (state *State) ensureContextSFTP() {
 		return
 	}
 	session, ok := state.sessionByIDPointer(state.activeSessionID)
-	if !ok || session.files != nil {
+	if !ok {
 		return
+	}
+	if view := session.files; view != nil {
+		if view.local {
+			if view.refreshOnShow {
+				view.refreshOnShow = false
+				_ = state.refreshLocalDirectory(view)
+			}
+			return
+		}
+		if view.worker != nil {
+			return
+		}
 	}
 	if session.isLocal() {
 		state.openSFTP(session)
@@ -366,7 +380,10 @@ func (state *State) ensureContextSFTP() {
 // has the files panel open. This allows background tabs with an open file panel
 // to load SFTP in the background upon connection instead of waiting for tab activation.
 func (state *State) ensureSessionContextSFTP(session *Session) {
-	if session == nil || session.files != nil {
+	if session == nil {
+		return
+	}
+	if view := session.files; view != nil && (view.local || view.worker != nil) {
 		return
 	}
 	if session.ID == state.activeSessionID {

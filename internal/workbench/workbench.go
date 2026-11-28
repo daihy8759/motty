@@ -191,6 +191,10 @@ var (
 	hitHostFilterList     = tree.Sub(shellHits, tree.Name("host-filter"))
 	hitHostFilterMenuList = tree.Sub(shellHits, tree.Name("host-filter-menu-item"))
 	hitHostGroupOpenList  = tree.Sub(shellHits, tree.Name("host-group-open"))
+	// The top and bottom strips of a card grid group header order the group
+	// beside the one it is let go on instead of inside it.
+	hitHostGroupDropBeforeList = tree.Sub(shellHits, tree.Name("host-group-drop-before"))
+	hitHostGroupDropAfterList  = tree.Sub(shellHits, tree.Name("host-group-drop-after"))
 	// A top-level chip's chevron opens the menu of its nested groups.
 	hitHostFilterChevronList = tree.Sub(shellHits, tree.Name("host-filter-chevron"))
 	hitHostChipMenuList      = tree.Sub(shellHits, tree.Name("host-chip-menu-item"))
@@ -242,27 +246,28 @@ var (
 
 // Settings: its explicit choices.
 var (
-	hitTerminalTransparency    = tree.ID(settingsHits, "terminal-transparency")
-	hitSettingsTextSizeDown    = tree.ID(settingsHits, "settings-text-size-down")
-	hitSettingsTextSizeReset   = tree.ID(settingsHits, "settings-text-size-reset")
-	hitSettingsTextSizeUp      = tree.ID(settingsHits, "settings-text-size-up")
-	hitSettingsFontSizeDown    = tree.ID(settingsHits, "settings-font-size-down")
-	hitSettingsFontSizeReset   = tree.ID(settingsHits, "settings-font-size-reset")
-	hitSettingsFontSizeUp      = tree.ID(settingsHits, "settings-font-size-up")
-	hitSettingsScrollbackMinus = tree.ID(settingsHits, "settings-scrollback-minus")
-	hitSettingsScrollbackValue = tree.ID(settingsHits, "settings-scrollback-value")
-	hitSettingsScrollbackPlus  = tree.ID(settingsHits, "settings-scrollback-plus")
-	hitSettingsCursorToggle    = tree.ID(settingsHits, "settings-cursor-blink")
-	hitSettingsCursorProgram   = tree.ID(settingsHits, "settings-cursor-program")
-	hitSettingsCopyOnSelect    = tree.ID(settingsHits, "settings-copy-on-select")
-	hitSettingsWordSeparators  = tree.ID(settingsHits, "settings-word-separators")
-	hitSettingsRightClickPaste = tree.ID(settingsHits, "settings-right-click-paste")
-	hitSettingsInputClick      = tree.ID(settingsHits, "settings-input-click")
-	hitSettingsLatencyToggle   = tree.ID(settingsHits, "settings-latency")
-	hitSettingsLinkPlainClick  = tree.ID(settingsHits, "settings-link-plain-click")
-	hitSettingsShareToggle     = tree.ID(settingsHits, "settings-share")
-	hitSettingsVaultForget     = tree.ID(settingsHits, "settings-vault-forget")
-	hitSettingsVaultConvert    = tree.ID(settingsHits, "settings-vault-convert")
+	hitTerminalTransparency             = tree.ID(settingsHits, "terminal-transparency")
+	hitSettingsTextSizeDown             = tree.ID(settingsHits, "settings-text-size-down")
+	hitSettingsTextSizeReset            = tree.ID(settingsHits, "settings-text-size-reset")
+	hitSettingsTextSizeUp               = tree.ID(settingsHits, "settings-text-size-up")
+	hitSettingsFontSizeDown             = tree.ID(settingsHits, "settings-font-size-down")
+	hitSettingsFontSizeReset            = tree.ID(settingsHits, "settings-font-size-reset")
+	hitSettingsFontSizeUp               = tree.ID(settingsHits, "settings-font-size-up")
+	hitSettingsScrollbackMinus          = tree.ID(settingsHits, "settings-scrollback-minus")
+	hitSettingsScrollbackValue          = tree.ID(settingsHits, "settings-scrollback-value")
+	hitSettingsScrollbackPlus           = tree.ID(settingsHits, "settings-scrollback-plus")
+	hitSettingsCursorToggle             = tree.ID(settingsHits, "settings-cursor-blink")
+	hitSettingsAppearanceFollowTerminal = tree.ID(settingsHits, "appearance-follow-terminal")
+	hitSettingsCursorProgram            = tree.ID(settingsHits, "settings-cursor-program")
+	hitSettingsCopyOnSelect             = tree.ID(settingsHits, "settings-copy-on-select")
+	hitSettingsWordSeparators           = tree.ID(settingsHits, "settings-word-separators")
+	hitSettingsRightClickPaste          = tree.ID(settingsHits, "settings-right-click-paste")
+	hitSettingsInputClick               = tree.ID(settingsHits, "settings-input-click")
+	hitSettingsLatencyToggle            = tree.ID(settingsHits, "settings-latency")
+	hitSettingsLinkPlainClick           = tree.ID(settingsHits, "settings-link-plain-click")
+	hitSettingsShareToggle              = tree.ID(settingsHits, "settings-share")
+	hitSettingsVaultForget              = tree.ID(settingsHits, "settings-vault-forget")
+	hitSettingsVaultConvert             = tree.ID(settingsHits, "settings-vault-convert")
 )
 
 // Jump-host routing: its page and dialog.
@@ -1019,13 +1024,16 @@ type State struct {
 	contextDrawerOpen  bool
 	// The panel's Draw callback is a method value made once: a paint that made
 	// it again would allocate.
-	contextPanelDraw func(*ui.DrawContext)
-	shortcuts        shortcutMap
-	shortcutCapture  shortcutAction
-	shortcutError    string
-	reconnectWaiters int
-	pal              *palette
-	theme            gfx.Theme
+	contextPanelDraw         func(*ui.DrawContext)
+	shortcuts                shortcutMap
+	shortcutCapture          shortcutAction
+	shortcutError            string
+	reconnectWaiters         int
+	pal                      *palette
+	uiPal                    palette
+	theme                    gfx.Theme
+	appearanceFollowTerminal bool
+	terminalScrollbarSize    scrollbarSize
 	// termPal is the terminal's own look: pal with the chosen color scheme and
 	// the highlight rules applied. termEpoch counts its rebuilds.
 	termPal   palette
@@ -2248,14 +2256,14 @@ func (state *State) click(id gfx.ID, feedback bool) {
 		state.clickConnection(id)
 	case id == hitHosts || id == hitHome:
 		if session, ok := state.sessionByIDPointer(state.activeSessionID); ok {
-			state.releaseIdleSFTP(session)
+			state.suspendIdleSFTP(session)
 		}
 		state.clearBroadcast()
 		state.setActiveSection(sectionHosts)
 		state.save()
 	case id == hitWorkspaces:
 		if session, ok := state.sessionByIDPointer(state.activeSessionID); ok {
-			state.releaseIdleSFTP(session)
+			state.suspendIdleSFTP(session)
 		}
 		state.clearBroadcast()
 		state.setActiveSection(sectionWorkspaces)
@@ -2539,7 +2547,18 @@ func (state *State) closeSession(id uint32) {
 	state.activeSessionID = state.sessions[min(index, len(state.sessions)-1)].ID
 }
 
+// closeActivePane is what Close Pane does to the pane in front. The settings
+// page stands where the panes would, as a tab of its own, so the command takes
+// that page away there; any other page in front leaves no pane to close, and
+// the terminal tab kept behind it must not be reached from there.
 func (state *State) closeActivePane() {
+	if state.activeSection == sectionSettings {
+		state.closeSettingsTab()
+		return
+	}
+	if !state.terminalPage() {
+		return
+	}
 	workspaceID := state.deck.ActiveWorkspace()
 	if state.deck.Locked(workspaceID) && len(state.deck.Panes(workspaceID, nil)) == 1 {
 		state.closeWorkspace(workspaceID)
@@ -3265,6 +3284,14 @@ func (state *State) Key(event gfx.KeyEvent) (outcome gfx.EventResult) {
 		return state.noteExitKey(event)
 	}
 	defer state.afterEvent(&outcome)
+	// The resource monitor's process details are layered over the terminal page
+	// without a modal behind them: take the keys the dialog owns, and nothing
+	// else, so the shell underneath does not read them.
+	if state.remote.processDetails.fromMonitor {
+		if result, handled := state.remoteProcessDetailsKey(event); handled {
+			return result
+		}
+	}
 	if state.modal == modalNone && state.terminalPage() {
 		if view := state.workspaceRemoteLogs(state.deck.ActiveWorkspace()); view != nil && view.formMode == remoteLogFormNone {
 			if event.Target == hitRemoteLogOutput {

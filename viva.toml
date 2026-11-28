@@ -5,7 +5,7 @@
 [app]
 name = "Motty"
 id = "dev.motty.app"
-version = "0.4.41"
+version = "0.4.42"
 executable = "motty"
 package = "./cmd/motty"
 icon = "assets/icon.png"
@@ -27,7 +27,7 @@ copyright = "Motty"
 entitlements = "assets/macos.entitlements"
 
 [mac.info]
-NSMicrophoneUsageDescription = "A program running in a Motty local terminal is requesting access to your microphone."
+NSMicrophoneUsageDescription = "Motty requests microphone access for programs running in a local terminal or for remote desktop sessions with microphone forwarding enabled."
 NSLocalNetworkUsageDescription = "Motty uses the local network to connect to SSH hosts and remote desktop servers you choose."
 
 [mac.dmg]
