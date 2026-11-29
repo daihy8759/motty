@@ -93,6 +93,9 @@ type ToolsMessages struct {
 	SnippetGroupRename        string
 	SnippetGroupRenameTitle   string
 	SnippetGroupRenameField   string
+	SnippetGroupParentField   string
+	SnippetGroupParentRoot    string
+	SnippetGroupNameHint      string
 	SnippetGroupRenameSave    string
 	SnippetGroupRenameInvalid string
 	SnippetGroupConflict      string
@@ -100,10 +103,14 @@ type ToolsMessages struct {
 	SnippetGroupDelete        string
 	SnippetGroupDeleteTitle   string
 	SnippetGroupDeleteBodyFmt string
+	SnippetGroupDeleteKeep    string
+	SnippetGroupDeletePurge   string
+	SnippetGroupPurgeBodyFmt  string
 	SnippetGroupDeleteConfirm string
 	SnippetGroupsClose        string
 	StatusGroupRenamedFmt     string
 	StatusGroupDeletedFmt     string
+	StatusGroupPurgedFmt      string
 	SnippetCountFilteredFmt   string
 	SnippetColumnCommand      string
 	SnippetSortAction         string
@@ -111,6 +118,12 @@ type ToolsMessages struct {
 	SnippetSortDescending     string
 	SnippetExpand             string
 	SnippetCollapse           string
+	SnippetMoveToGroup        string
+	SnippetMoveGroupTitle     string
+	SnippetMoveGroupField     string
+	SnippetMoveGroupRoot      string
+	SnippetMoveGroupConfirm   string
+	StatusSnippetMovedFmt     string
 	SnippetMoveUp             string
 	SnippetMoveDown           string
 	StatusSnippetRemovedFmt   string
@@ -917,6 +930,17 @@ type ToolsMessages struct {
 	GiteeDialogDescription          string
 	GiteeID                         string
 	GiteeErrTooLarge                string
+	SyncConfigureGitea              string
+	SyncConfigureGitLab             string
+	GiteaDialogTitle                string
+	GiteaDialogDescription          string
+	GitLabDialogTitle               string
+	GitLabDialogDescription         string
+	RepofileServer                  string
+	RepofileRepository              string
+	RepofileFile                    string
+	RepofileErrFields               string
+	RepofileErrRepository           string
 	MenuSaveOutput                  string
 	MenuSearchSelection             string
 	OutputSaveTitle                 string

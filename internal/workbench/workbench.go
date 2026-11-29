@@ -263,6 +263,7 @@ var (
 	hitSettingsWordSeparators           = tree.ID(settingsHits, "settings-word-separators")
 	hitSettingsRightClickPaste          = tree.ID(settingsHits, "settings-right-click-paste")
 	hitSettingsInputClick               = tree.ID(settingsHits, "settings-input-click")
+	hitSettingsLigatures                = tree.ID(settingsHits, "settings-ligatures")
 	hitSettingsLatencyToggle            = tree.ID(settingsHits, "settings-latency")
 	hitSettingsLinkPlainClick           = tree.ID(settingsHits, "settings-link-plain-click")
 	hitSettingsShareToggle              = tree.ID(settingsHits, "settings-share")
@@ -569,7 +570,12 @@ type State struct {
 	tabNumbers             bool // each tab shows its place number next to the name
 	// hiddenNav is the set of page rows the sidebar leaves out. Hiding is the
 	// entry only: the page keeps its section, shortcuts and command entry.
-	hiddenNav          navHidden
+	hiddenNav navHidden
+	// terminalOnly is the terminal-only interface: the window keeps its local
+	// terminals and leaves out every page, panel and tool of host management
+	// (see terminal_only.go). It covers the other preferences without changing
+	// them, so turning it off brings the window back as it was.
+	terminalOnly       bool
 	sidebarEditor      sidebarSettingsUI
 	verticalTabs       verticalTabs
 	tabMenu            tabMenu
@@ -600,9 +606,13 @@ type State struct {
 	forwardList        ui.ListState
 	forwardRowDecl     func(ui.ListRow)
 	keysTable          ui.TableState
-	proxyList          ui.ListState
-	proxyRowDecl       func(ui.ListRow)
-	keysRows           keyTableSource
+	// hostKeyDeploy runs one batch of public-key installs; its view is the
+	// dialog's selection and results.
+	hostKeyDeploy     hostKeyDeployment
+	hostKeyDeployView hostKeyDeployView
+	proxyList         ui.ListState
+	proxyRowDecl      func(ui.ListRow)
+	keysRows          keyTableSource
 	// forwardColumns are the row's five data columns and the one its actions
 	// keep at the end.
 	forwardColumns         [6]components.TableColumn
@@ -679,7 +689,10 @@ type State struct {
 	hostGroupMenu   bool
 	importMenu      bool
 	// keysMenu is the open menu under the Keychain page's Add Key button.
-	keysMenu          bool
+	keysMenu bool
+	// keysExportMenu is the open menu under the Keychain page's Export button:
+	// exporting the private half or deploying its public half to hosts.
+	keysExportMenu    bool
 	hostsBounds       gfx.Rect // the hosts page as last painted; the menus anchor to it
 	hostsGridViewport gfx.Rect // the card grid's absolute viewport as last painted
 	terminalMenu      terminalMenu
@@ -910,8 +923,14 @@ type State struct {
 	sftpPathInput      bool
 	sftpPanelAutoOpen  bool
 	sftpDirectoryTree  bool
-	sftpWindowOrder    sftpWindowOrder
-	sftpOpenMode       sftpOpenMode
+	// sftpShowHidden and sftpLocalShowHidden are the last visibility choices of
+	// the server and this computer's file panes: the next pane of each side
+	// opens the way the last one was left. A server lists its dotfiles by
+	// default, while this computer's own pane hides them.
+	sftpShowHidden      bool
+	sftpLocalShowHidden bool
+	sftpWindowOrder     sftpWindowOrder
+	sftpOpenMode        sftpOpenMode
 
 	sftpClearUploads        bool
 	sftpTransferAutoOpenOff bool
@@ -996,6 +1015,11 @@ type State struct {
 	// terminalInputClickOff stops a click on the line being typed from moving
 	// the shell's cursor (see moveInputCursor).
 	terminalInputClickOff bool
+	// terminalLigaturesOff draws every terminal character on its own cell instead
+	// of shaping the font's ligatures, so a font whose ligature joins characters
+	// the reader wants apart (such as ]#) can be turned off (#1820). A state file
+	// that says nothing keeps them on.
+	terminalLigaturesOff bool
 	// pointerHeld is true while a drag captures the pointer. The panes can change
 	// size on every motion then, and the shells are told once it is released;
 	// see resizeShell.
@@ -1370,6 +1394,7 @@ func New(options Options) *State {
 		// read: the same ones a state file that says nothing gets.
 		hostCatalog:           hostCatalog{systemUser: systemLogin(), connectionTimeout: 10 * time.Second, connectionKeepAlive: defaultConnectionKeepAlive},
 		sftpParallel:          DefaultSFTPParallel,
+		sftpShowHidden:        true,
 		filePreviewMB:         defaultFilePreviewMB,
 		sftpColumns:           defaultSFTPColumnPreferences(),
 		sftpDownloadDirectory: defaultDownloadDirectory(),
@@ -2054,6 +2079,9 @@ func (state *State) click(id gfx.ID, feedback bool) {
 	case modalHostKey:
 		state.clickHostKey(id)
 		return
+	case modalHostKeyDeploy:
+		state.clickHostKeyDeployment(id)
+		return
 	case modalPassword:
 		state.clickPassword(id)
 		return
@@ -2089,6 +2117,9 @@ func (state *State) click(id gfx.ID, feedback bool) {
 		return
 	case modalSnippetGroups:
 		state.clickSnippetGroups(id)
+		return
+	case modalSnippetMoveGroup:
+		state.clickSnippetMoveGroupDialog(id)
 		return
 	case modalSnippetGroupRename, modalSnippetGroupDelete:
 		state.clickSnippetGroupDialog(id)
@@ -2269,7 +2300,14 @@ func (state *State) click(id gfx.ID, feedback bool) {
 		state.setActiveSection(sectionWorkspaces)
 		state.save()
 	case id == hitNewTab || id == hitVerticalTabsNew:
-		state.openConnectPicker()
+		if state.terminalOnly {
+			state.openLocalTerminal()
+			state.pendingFocus = state.activeTerminalFocusHit()
+		} else {
+			state.openConnectPicker()
+		}
+	case id == hitTerminalOnlyToggle:
+		state.chooseTerminalOnly(!state.terminalOnly)
 	case id == hitWindowBarTabsPrevious:
 		state.scrollWindowBarTabs(-1)
 	case id == hitWindowBarTabsNext:
@@ -2639,6 +2677,7 @@ func (state *State) closeWorkspaceNow(id layoutcore.WorkspaceID) {
 		state.setActiveSection(sectionTerminal)
 	}
 	state.save()
+	state.leaveClosedTerminalOnly()
 }
 
 // canReconnect reports whether a tab has nothing live left to talk to.
@@ -3523,6 +3562,9 @@ func (state *State) key(event gfx.KeyEvent) gfx.EventResult {
 		return result
 	}
 	if result, handled := state.hostManagementKey(event); handled {
+		return result
+	}
+	if result := state.hostKeyDeployKey(event); result.Handled {
 		return result
 	}
 	if state.modal == modalNewHost && event.Key == gfx.KeyEnter && event.Modifiers == 0 && event.Target != hitDialogLoginCommand && state.EditorFor(event.Target) != nil {

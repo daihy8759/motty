@@ -810,7 +810,7 @@ func (state *State) declareAIPanelBody(c ui.C) {
 			ui.Icon(c, lucideIcons[iconBot]).Color(pal.accent).MarginSides(0, 4, 0, 0)
 			ui.Text(c, m.Title).FontSize(metrics.FontSizeM).Bold().Color(pal.text).LineHeight(22).Grow(1)
 			panel.body.newChat = state.declareIconButton(c, hitAINew, iconPlus, m.NewConversation, ai.run != nil, iconButtonQuiet).Size(barToolSize, barToolSize)
-			panel.body.history = state.declareIconButton(c, hitAIHistory, iconHistory, m.History, false, historyStyle(panel.history)).Size(barToolSize, barToolSize)
+			panel.body.history = state.declareIconButton(c, hitAIHistory, iconHistory, m.HistoryTitle, false, historyStyle(panel.history)).Size(barToolSize, barToolSize)
 			panel.body.close = state.declareIconButton(c, hitAIClose, iconClose, m.Close, false, iconButtonQuiet).Size(barToolSize, barToolSize)
 		})
 		// The way to get a model; once there is one, the message box names it.
@@ -1350,30 +1350,35 @@ func (state *State) declareAIRow(root ui.Box, f aiRowFrame, index int, view *aiR
 		})
 	case aiReasoning:
 		root.Children(func() {
-			header := f.Row().Height(aiReasonHeader).PadX(4).Gap(6).Items(ui.Center).Radius(radius.item).Children(func() {
-				icon := iconChevronRight
-				if view.expanded {
-					icon = iconChevronDown
-				}
-				if state.aiThinking(index) {
-					ui.Spinner(f.c).Size(12, 12)
-				} else {
-					f.Icon(lucideIcons[icon]).Size(12, 12).Color(pal.muted)
-				}
-				f.Text(view.title).FontSize(aiSizes.small).Weight(gfx.WeightMedium).Color(pal.muted).LineHeight(18)
-			})
-			if index < aiMaxRowHits {
-				header.Hover(ui.Look{}.Background(pal.surfaceSoft)).HitWith(hitAIRows.At(index), view.title, gfx.HitOptions{Role: gfx.RoleButton, Expanded: view.expanded})
-			}
-			if view.expanded {
-				// The thread down the left side, and the thought beside it.
-				f.Row().MarginSides(2, 0, 0, 0).Children(func() {
-					f.Column().Width(1).MarginSides(0, 0, 4, 7).Background(pal.line)
-					f.Column().Grow(1).MarginSides(2, 0, 6, 6).Children(func() {
-						aiTextLines(f, view.lines, aiSizes.small, aiSizes.smallLine, pal.muted)
-					})
+			// The header and the thought stack in a column: the row the List
+			// hands out is itself a Row, and without the column the header sits
+			// beside the thought instead of above it.
+			f.Column().Children(func() {
+				header := f.Row().Height(aiReasonHeader).PadX(4).Gap(6).Items(ui.Center).Radius(radius.item).Children(func() {
+					icon := iconChevronRight
+					if view.expanded {
+						icon = iconChevronDown
+					}
+					if state.aiThinking(index) {
+						ui.Spinner(f.c).Size(12, 12)
+					} else {
+						f.Icon(lucideIcons[icon]).Size(12, 12).Color(pal.muted)
+					}
+					f.Text(view.title).FontSize(aiSizes.small).Weight(gfx.WeightMedium).Color(pal.muted).LineHeight(18)
 				})
-			}
+				if index < aiMaxRowHits {
+					header.Hover(ui.Look{}.Background(pal.surfaceSoft)).HitWith(hitAIRows.At(index), view.title, gfx.HitOptions{Role: gfx.RoleButton, Expanded: view.expanded})
+				}
+				if view.expanded {
+					// The thread down the left side, and the thought beside it.
+					f.Row().MarginSides(2, 0, 0, 0).Children(func() {
+						f.Column().Width(1).MarginSides(0, 0, 4, 7).Background(pal.line)
+						f.Column().Grow(1).MarginSides(2, 0, 6, 6).Children(func() {
+							aiTextLines(f, view.lines, aiSizes.small, aiSizes.smallLine, pal.muted)
+						})
+					})
+				}
+			})
 		})
 	case aiNotice:
 		root.Children(func() {
