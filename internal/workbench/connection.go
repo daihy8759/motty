@@ -268,6 +268,22 @@ type Options struct {
 	// StartAtLogin reads and changes starting the program at login. Nil hides
 	// the setting.
 	StartAtLogin *LoginStart
+	// StartElevated starts a copy of the program with administrator rights,
+	// given the arguments the copy is launched with (ElevatedTerminalArgs). Nil
+	// hides every way to ask for one: this system has none, or the program
+	// already runs with the rights.
+	StartElevated func(args []string) error
+	// Elevated makes this an elevated window: one of the copy that
+	// StartElevated started. It shows the user's own look and nothing else of the
+	// profile, and writes none of it; see elevated.go.
+	Elevated bool
+	// InstalledShells lists the shells this computer offers for a local terminal.
+	// Nil looks at the computer.
+	InstalledShells func() []localshell.Choice
+	// StartShell is the shell the first terminal of an elevated window runs: a
+	// program path, or "wsl:" and a distribution. A request the computer's own
+	// shells do not include starts the default one. Empty is the default.
+	StartShell string
 	// StatusArea reports whether the application has an icon in the status
 	// area, which is what makes "stay there on close" a choice. Nil, or false,
 	// hides the setting.
@@ -818,7 +834,7 @@ func (state *State) sshConfigFor(session *Session, host Host) (config sshconn.Co
 	// transport will: a later host edit, or another host at the same address,
 	// must not describe this dial after the fact.
 	session.authentication = config.Authentication[sshconn.Endpoint{Host: config.Host, Port: config.Port, User: config.User}]
-	session.interactiveOnly = config.InteractiveOnly
+	session.interactiveOnly, session.deviceConsole = config.InteractiveOnly, config.DeviceConsole
 	return config, valid
 }
 
@@ -877,6 +893,7 @@ func (state *State) shareFrom(session *Session, host Host) (Connection, *Session
 			other.dialedHostAuth != session.dialedHostAuth || other.dialedHostIdentity != session.dialedHostIdentity ||
 			other.dialedHostCredential != session.dialedHostCredential || other.dialedHostIdentitiesOnly != session.dialedHostIdentitiesOnly ||
 			other.interactiveOnly != session.interactiveOnly ||
+			other.deviceConsole != session.deviceConsole ||
 			!other.sshOptions.Equal(session.sshOptions) || !other.authentication.Equal(session.authentication) ||
 			!permitsExtraChannels(other.conn) {
 			// An unidentified host may allow only one session: borrowing its
@@ -1303,7 +1320,7 @@ func shouldAdoptSystem(known, reported sshconn.RemoteSystem, provisional bool) b
 // retry that follows, automatic or by Enter, then opens a shell instead of
 // asking the server the same question again.
 func (state *State) adoptProbeRefusal(session *Session, status sshconn.Status) {
-	if !status.ProbeRefused || !session.host.isSSH() || session.host.InteractiveOnly {
+	if !status.ProbeRefused || !session.host.isSSH() || session.host.interactiveOnly() {
 		return
 	}
 	state.setHostInteractiveOnly(session)

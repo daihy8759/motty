@@ -35,6 +35,16 @@ type tray struct {
 // recentLog keeps what the program logged, for the diagnostics report.
 var recentLog = diag.NewLog(400, 64<<10)
 
+// elevatedRun is set when this process is the elevated copy of the program (see
+// workbench.ElevatedTerminalFlag), whose first terminal runs elevatedShell. That
+// copy opens terminals and nothing else: it keeps off the profile's files, the
+// assistant's endpoint, the status area, updates and the shortcuts, which belong to
+// the user's own copy. It is set once, before any window.
+var (
+	elevatedRun   bool
+	elevatedShell string
+)
+
 // terminalSymbolFontFamily is the family of the icon font this process
 // registered, or "" when the platform could not take it. Every terminal face
 // puts it last, for the private-use glyphs no installed font draws.
@@ -72,6 +82,12 @@ func main() {
 		fmt.Fprintln(os.Stderr, "motty:", err)
 		os.Exit(2)
 	}
+	handoff := handoffArguments(args, background)
+	if shell, ok := workbench.ParseElevatedTerminal(args); ok {
+		// The window opens on this request by itself; passing it on would open a
+		// second terminal. A later request to the running copy is still passed on.
+		elevatedRun, elevatedShell, args, background = true, shell, nil, false
+	}
 	// A second launch hands what it was asked to open to the copy that runs, and
 	// exits. A headless test run is its own world and never meets the real one.
 	if os.Getenv("VIVA_HEADLESS") != "" {
@@ -79,7 +95,7 @@ func main() {
 			fatal(err)
 		}
 	} else {
-		primary, claim, err := claimLaunch(datadir.Current().Dir, handoffArguments(args, background), func(more []string) {
+		primary, claim, err := claimLaunchAs(datadir.Current().Dir, elevatedRun, handoff, func(more []string) {
 			windows.launch(more)
 		})
 		if err != nil {
@@ -97,6 +113,8 @@ func main() {
 	if len(args) > 0 {
 		windows.launch(args)
 	}
+	// The hub is how an agent reaches the sessions of a window. An elevated window
+	// is never offered to one: it would be an agent in an administrator's shell.
 	hub := workbench.NewAIHub(aiDatabasePath(datadir.Current().Dir))
 	// Security-key agents started for a connection are stopped on quit; a
 	// connection normally does this itself, but a quit can outrun one.
@@ -117,7 +135,7 @@ func main() {
 		status := newTray(application)
 		// The icon is the user's choice in General settings; read it before the
 		// first window so one turned off is never put up, even for a moment.
-		trayIcon := !workbench.TrayIconHidden(stateDatabasePath())
+		trayIcon := !elevatedRun && !workbench.TrayIconHidden(stateDatabasePath())
 		// The icon the desktop shows stands for the whole program, so the
 		// windows report the work they are doing together, through one bar.
 		// A fraction below zero is the end of the work.
@@ -141,17 +159,19 @@ func main() {
 			firstWindow = false
 			return openWorkbenchWindow(application, status, hub, func() error {
 				return openWindowAt(nextWindowID())
-			}, hidden, placement{windowID: id, rememberFrame: first})
+			}, hidden, placement{windowID: id, rememberFrame: first && !elevatedRun})
 		}
-		if err := hub.Reconfigure(); err != nil {
-			log.Printf("motty: external agent access: %v", err)
+		if !elevatedRun {
+			if err := hub.Reconfigure(); err != nil {
+				log.Printf("motty: external agent access: %v", err)
+			}
+			// macOS hands links to the running program; elsewhere they are arguments.
+			application.OnOpenURL(func(url string) { windows.launch([]string{url}) })
+			// macOS hands registered document types to the running program. Windows
+			// and Linux start a second process whose path is carried here as an
+			// argument by single-instance handoff.
+			application.OnOpenFile(func(path string) { windows.launch([]string{path}) })
 		}
-		// macOS hands links to the running program; elsewhere they are arguments.
-		application.OnOpenURL(func(url string) { windows.launch([]string{url}) })
-		// macOS hands registered document types to the running program. Windows
-		// and Linux start a second process whose path is carried here as an
-		// argument by single-instance handoff.
-		application.OnOpenFile(func(path string) { windows.launch([]string{path}) })
 		if background && trayIcon {
 			// Started at login: the first window opens hidden, so the icon can
 			// go up first and closing it still leaves the application running.
@@ -164,7 +184,7 @@ func main() {
 		// login, open a single window: autostart must not put a screenful of
 		// hidden windows up.
 		restored := 1
-		if !background && len(args) == 0 {
+		if !background && len(args) == 0 && !elevatedRun {
 			count, err := workbench.RestoreWindowCount(stateDatabasePath())
 			if err != nil {
 				log.Printf("motty: windows of the last run: %v", err)
@@ -442,6 +462,11 @@ func openWorkbenchWindow(application *app.Application, status *tray, hub *workbe
 		}
 		closeWindow()
 	}
+	// An elevated copy has no status-area icon to show or hide.
+	var setTrayIcon func(visible bool)
+	if !elevatedRun {
+		setTrayIcon = func(visible bool) { status.setVisible(application, visible) }
+	}
 	state = workbench.New(workbench.Options{
 		DevelopmentSource:    importSource,
 		TerminalTransparency: app.Supports(app.CapabilityTransparentWindow),
@@ -473,6 +498,9 @@ func openWorkbenchWindow(application *app.Application, status *tray, hub *workbe
 		TerminalSymbolFont: terminalSymbolFontFamily,
 		Raise:              func() { mainWindow.Show() },
 		StartAtLogin:       loginStart(),
+		StartElevated:      elevatedStarter(),
+		Elevated:           elevatedRun,
+		StartShell:         elevatedShell,
 		StatusArea:         status.hasStatusArea,
 		SetAppIcon: func(icon app.WindowIcon) {
 			icon = desktopWindowIcon(icon)
@@ -483,10 +511,13 @@ func openWorkbenchWindow(application *app.Application, status *tray, hub *workbe
 			}
 			status.setIcon(icon)
 		},
-		SetTrayIcon: func(visible bool) { status.setVisible(application, visible) },
+		SetTrayIcon: setTrayIcon,
 		Updater:     updater(),
 		Quit:        func() { windows.quitWithDocuments(application.Quit) },
 		AISettingsChanged: func() {
+			if elevatedRun {
+				return
+			}
 			if err := hub.Reconfigure(); err != nil {
 				log.Printf("motty: external agent access: %v", err)
 			}
@@ -560,7 +591,7 @@ func openWorkbenchWindow(application *app.Application, status *tray, hub *workbe
 
 	var err error
 	config := app.Config{
-		Title:          mainWindowTitle(),
+		Title:          state.WindowTitle(mainWindowTitle()),
 		Class:          desktopWindowClass(),
 		Icon:           desktopWindowIcon(state.WindowIcon()),
 		Tree:           workbench.Tree(),
@@ -595,6 +626,7 @@ func openWorkbenchWindow(application *app.Application, status *tray, hub *workbe
 		OnResize:      state.Resize,
 		OnFrameChange: state.NoteWindowFrame,
 		OnMinimize:    state.SetWindowMinimized,
+		OnShow:        state.WindowShown,
 		OnMaximize:    state.SetWindowMaximized,
 		OnFullscreen:  state.SetWindowFullscreen,
 		OnClosed: func() {
@@ -634,7 +666,9 @@ func openWorkbenchWindow(application *app.Application, status *tray, hub *workbe
 		state.SetWindow(mainWindow.Frame, func() bool { return !mainWindow.Hidden() && !mainWindow.Closed() })
 		state.SetShortcutCapture(mainWindow.CaptureSystemShortcuts)
 		state.SetFullscreenControl(mainWindow.SetFullscreen)
-		hub.Add(state, mainWindow.Show)
+		if !elevatedRun {
+			hub.Add(state, mainWindow.Show)
+		}
 		windows.add(state)
 		// The desktop sessions forward the local clipboard; watching it means
 		// a change reaches them without the pointer moving first. It hangs on
@@ -663,6 +697,9 @@ func openWorkbenchWindow(application *app.Application, status *tray, hub *workbe
 // updater replaces the program with a newer release, or is nil when there is
 // nowhere to keep downloads.
 func updater() workbench.Updater {
+	if elevatedRun {
+		return nil // a program that replaces itself does so from the user's copy
+	}
 	dir := updatesDir(datadir.Current().Dir)
 	if dir == "" {
 		return nil

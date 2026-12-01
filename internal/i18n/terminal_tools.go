@@ -25,19 +25,17 @@ type ToolsMessages struct {
 
 	// Keyword highlighting.
 	HighlightGroup               string
-	HighlightBuiltin             string
-	HighlightBuiltinDescription  string
-	HighlightCustom              string
-	HighlightCustomDescription   string
+	HighlightEnabled             string
+	HighlightEnabledDescription  string
+	HighlightRules               string
 	HighlightAdd                 string
 	HighlightImport              string
-	HighlightImportDescription   string
+	HighlightImportFormat        string
 	HighlightImportPickerTitle   string
 	HighlightImportNothing       string
 	HighlightImportAllSkippedFmt string
 	HighlightImportTooLarge      string
 	HighlightImportResultFmt     string
-	HighlightDelete              string
 	HighlightKindText            string
 	HighlightKindRegex           string
 	HighlightKindTextCase        string
@@ -45,6 +43,23 @@ type ToolsMessages struct {
 	HighlightDialogTitle         string
 	HighlightPattern             string
 	HighlightPatternPlaceholder  string
+	HighlightName                string
+	HighlightNamePlaceholder     string
+	HighlightRestoreDefault      string
+	HighlightTurnOnFmt           string
+	HighlightTurnOffFmt          string
+	HighlightHandleFmt           string
+	HighlightPresetURL           string
+	HighlightPresetError         string
+	HighlightPresetWarning       string
+	HighlightPresetSuccess       string
+	HighlightPresetInfo          string
+	HighlightPresetDebug         string
+	HighlightPresetTrace         string
+	HighlightPresetIPv4          string
+	HighlightPresetMAC           string
+	HighlightPresetUUID          string
+	HighlightPresetDateTime      string
 	HighlightRegex               string
 	HighlightCase                string
 	HighlightColor               string
@@ -247,7 +262,6 @@ type ToolsMessages struct {
 	LineHeightNormal           string
 	LineHeightRoomy            string
 	GutterRow                  string
-	GutterDescription          string
 	GutterOff                  string
 	GutterNumbers              string
 	GutterTime                 string
@@ -265,7 +279,6 @@ type ToolsMessages struct {
 	CursorNormal               string
 	CursorThick                string
 	CursorShapeRow             string
-	CursorShapeDescription     string
 	CursorShapeBlock           string
 	CursorShapeBar             string
 	CursorShapeUnderline       string
@@ -273,7 +286,6 @@ type ToolsMessages struct {
 	CursorProgramDescription   string
 	ScrollbarLabel             string
 	CopyOnSelectRow            string
-	CopyOnSelectDescription    string
 	WordSeparatorsRow          string
 	WordSeparatorsDescription  string
 	WordSeparatorsPlaceholder  string
@@ -298,7 +310,6 @@ type ToolsMessages struct {
 	FontCurrentFmt          string
 	FontMissingFmt          string
 	FontPickerTitle         string
-	FontPickerDescription   string
 	FontPickerPlaceholder   string
 	FontPickerLoading       string
 	FontPickerEmpty         string
@@ -336,11 +347,9 @@ type ToolsMessages struct {
 	PasswordHintRow         string
 	PasswordHintDescription string
 	CloseConfirmRow         string
-	CloseConfirmDescription string
 
 	// Closing a window that still has sessions.
-	CloseWindowConfirmRow         string
-	CloseWindowConfirmDescription string
+	CloseWindowConfirmRow string
 
 	// The outbound proxy.
 	ProxyRow                    string
@@ -525,55 +534,50 @@ type ToolsMessages struct {
 	TransferToFolderFmt           string
 
 	// The file panel.
-	CatFiles                        string
-	FilesPanelAutoOpen              string
-	FilesPanelAutoOpenDescription   string
-	FilesDirectoryTree              string
-	FilesDirectoryTreeDescription   string
-	FilesPreviewLimit               string
-	FilesPreviewLimitDescription    string
-	FilesPanelPosition              string
-	FilesPanelPositionDescription   string
-	FilesPanelLeft, FilesPanelRight string
-	FilesWindowOrder                string
-	FilesWindowOrderDescription     string
-	FilesWindowLocalLeft            string
-	FilesWindowRemoteLeft           string
-	FilesOpenMode                   string
-	FilesOpenModeDescription        string
-	FilesOpenWindow                 string
-	FilesOpenTab                    string
-	FilesMoveLeft, FilesMoveRight   string
-	FilesParallel                   string
-	FilesPathInput                  string
-	FilesPathStyle                  string
-	FilesPathDescription            string
-	FilesPathBreadcrumbs            string
-	FilesPathLabel                  string
-	FilesPathPlaceholder            string
-	FilesPathRequired               string
-	FilesPathErrorTitle             string
-	FilesPathNotFoundFmt            string
-	FilesPathFailedFmt              string
-	FilesFilterLabel                string
-	FilesFilterPlaceholder          string
-	FilesFilterClear                string
-	FilesFilterCountFmt             string
-	FilesBack                       string
-	FilesForward                    string
-	FilesRecent                     string
-	FilesLoadedIncompleteFmt        string
-	FilesLoadedFilterOnly           string
-	FilesLoadedLimitFmt             string
-	FilesLoadedSkippedFmt           string
-	FilesLoadedReadErrorFmt         string
-	FilesLoadedEmpty                string
-	FilesLoadedNoneVisible          string
-	FilesLoadedNoMatches            string
-	FilesLoadedMatchesHidden        string
-	FilesMore                       string
-	FilesShowHidden                 string
-	FilesHideHidden                 string
+	CatFiles                      string
+	FilesPanelAutoOpen            string
+	FilesDirectoryTree            string
+	FilesPreviewLimit             string
+	FilesPreviewLimitDescription  string
+	FilesWindowOrder              string
+	FilesWindowOrderDescription   string
+	FilesWindowLocalLeft          string
+	FilesWindowRemoteLeft         string
+	FilesOpenMode                 string
+	FilesOpenModeDescription      string
+	FilesOpenWindow               string
+	FilesOpenTab                  string
+	FilesMoveLeft, FilesMoveRight string
+	FilesParallel                 string
+	FilesPathInput                string
+	FilesPathStyle                string
+	FilesPathDescription          string
+	FilesPathBreadcrumbs          string
+	FilesPathLabel                string
+	FilesPathPlaceholder          string
+	FilesPathRequired             string
+	FilesPathErrorTitle           string
+	FilesPathNotFoundFmt          string
+	FilesPathFailedFmt            string
+	FilesFilterLabel              string
+	FilesFilterPlaceholder        string
+	FilesFilterClear              string
+	FilesFilterCountFmt           string
+	FilesBack                     string
+	FilesForward                  string
+	FilesRecent                   string
+	FilesLoadedIncompleteFmt      string
+	FilesLoadedFilterOnly         string
+	FilesLoadedLimitFmt           string
+	FilesLoadedSkippedFmt         string
+	FilesLoadedReadErrorFmt       string
+	FilesLoadedEmpty              string
+	FilesLoadedNoneVisible        string
+	FilesLoadedNoMatches          string
+	FilesLoadedMatchesHidden      string
+	FilesMore                     string
+	FilesShowHidden               string
+	FilesHideHidden               string
 	// Searching the folders below the current one by name.
 	FilesSearchSubfolders           string
 	FilesSearchPlaceholder          string
@@ -712,11 +716,9 @@ type ToolsMessages struct {
 	LaunchXshellFailedFmt           string // base name, error
 	LaunchXshellEmptyFmt            string // base name
 	GeneralLogin                    string
-	GeneralLoginDescription         string
 	GeneralTrayIcon                 string
 	GeneralTrayIconDescription      string
 	GeneralClose                    string
-	GeneralCloseDescription         string
 	GeneralCloseTray                string
 	GeneralCloseQuit                string
 	GeneralKeepWindows              string
@@ -729,7 +731,6 @@ type ToolsMessages struct {
 	QuitKeepWindowsKeep             string
 	QuitKeepWindowsDiscard          string
 	GeneralRelaunch                 string
-	GeneralRelaunchDescription      string
 	GeneralRelaunchRaise            string
 	GeneralRelaunchNewWindow        string
 	GeneralUpdate                   string
@@ -884,11 +885,8 @@ type ToolsMessages struct {
 	SyncScopeNotes                  string
 	SyncScopeNotesDescription       string
 	SyncScopeSnippets               string
-	SyncScopeSnippetsDescription    string
 	SyncScopeRoutes                 string
-	SyncScopeRoutesDescription      string
 	SyncScopeForwards               string
-	SyncScopeForwardsDescription    string
 	SyncScopeWorkspaces             string
 	SyncScopeWorkspacesDescription  string
 	SyncScopeCredentials            string
@@ -1191,6 +1189,7 @@ type ToolsMessages struct {
 	AgentForward                      string
 	InteractiveOnly                   string
 	SendLocale                        string
+	DeviceConsole                     string
 	AgentAccess                       string
 	AgentAccessNote                   string
 	IdentitiesOnly                    string
@@ -1277,8 +1276,8 @@ type ToolsMessages struct {
 	FilesDownloadAskSaved                string
 	FilesDownloadDirectoryUnavailableFmt string
 
-	FilesTransferAutoOpen, FilesTransferAutoOpenDescription string
-	FilesClearUploads, FilesClearUploadsDescription         string
+	FilesTransferAutoOpen                           string
+	FilesClearUploads, FilesClearUploadsDescription string
 
 	FilesPanelGroup  string
 	FilesWindowGroup string

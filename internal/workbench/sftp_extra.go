@@ -326,11 +326,10 @@ const followSetupCommand = `if [ -n "$ZSH_VERSION" ]; then precmd() { printf '\e
 // The values behind the Files page's choices; the ...Options functions above
 // name them for the widths.
 var (
-	settingsParallelChoices          = [...]int{1, 2, 4}
-	settingsPathChoices              = [...]bool{false, true} // breadcrumbs, then the input
-	settingsSFTPPanelPositionChoices = [...]layoutcore.ContextSide{layoutcore.ContextLeft, layoutcore.ContextRight}
-	settingsSFTPWindowOrderChoices   = [...]sftpWindowOrder{sftpLocalLeft, sftpRemoteLeft}
-	settingsSFTPOpenModeChoices      = [...]sftpOpenMode{sftpOpenWindow, sftpOpenTab}
+	settingsParallelChoices        = [...]int{1, 2, 4}
+	settingsPathChoices            = [...]bool{false, true} // breadcrumbs, then the input
+	settingsSFTPWindowOrderChoices = [...]sftpWindowOrder{sftpLocalLeft, sftpRemoteLeft}
+	settingsSFTPOpenModeChoices    = [...]sftpOpenMode{sftpOpenWindow, sftpOpenTab}
 )
 
 func (state *State) settingsParallelLabel(count int) string { return strconv.Itoa(count) }
@@ -378,13 +377,6 @@ func (state *State) settingsPathLabel(input bool) string {
 	return state.messages.Tools.FilesPathBreadcrumbs
 }
 
-func (state *State) settingsSFTPPanelPositionLabel(side layoutcore.ContextSide) string {
-	if side == layoutcore.ContextRight {
-		return state.messages.Tools.FilesPanelRight
-	}
-	return state.messages.Tools.FilesPanelLeft
-}
-
 func (state *State) settingsSFTPWindowOrderLabel(order sftpWindowOrder) string {
 	if order == sftpRemoteLeft {
 		return state.messages.Tools.FilesWindowRemoteLeft
@@ -404,10 +396,8 @@ func (state *State) paintFilesSettings(page *settingsPage) {
 	downloadDescription, downloadActions := state.sftpFilesDownloadSetting()
 	page.groups(func() {
 		page.group(m.FilesPanelGroup, func() {
-			page.toggleRow(m.FilesPanelAutoOpen, m.FilesPanelAutoOpenDescription, state.sftpPanelAutoOpen, hitSettingsPanelAutoOpen)
-			settingsChoiceRow(page, m.FilesPanelPosition, m.FilesPanelPositionDescription, &state.sftpPanelSide, settingsSFTPPanelPositionChoices[:], state.settingsSFTPPanelPositionLabel,
-				func() { state.save() }, nil)
-			page.toggleRow(m.FilesTransferAutoOpen, m.FilesTransferAutoOpenDescription, !state.sftpTransferAutoOpenOff, hitSettingsTransferAutoOpen)
+			page.toggleRow(m.FilesPanelAutoOpen, "", state.sftpPanelAutoOpen, hitSettingsPanelAutoOpen)
+			page.toggleRow(m.FilesTransferAutoOpen, "", !state.sftpTransferAutoOpenOff, hitSettingsTransferAutoOpen)
 			page.toggleRow(m.FilesClearUploads, m.FilesClearUploadsDescription, state.sftpClearUploads, hitSettingsClearUploads)
 			page.toggleRow(m.FilesFollow, m.FilesFollowDescription, !state.sftpFollowOff, hitSettingsFollowToggle)
 			page.toggleRow(m.FilesTerminalFollow, m.FilesTerminalFollowDescription, state.sftpTerminalFollow, hitSettingsTerminalFollowToggle)
@@ -419,7 +409,7 @@ func (state *State) paintFilesSettings(page *settingsPage) {
 				func() { state.invalidateSFTPWindows(); state.save() }, nil)
 			settingsChoiceRow(page, m.FilesOpenMode, m.FilesOpenModeDescription, &state.sftpOpenMode, settingsSFTPOpenModeChoices[:], state.settingsSFTPOpenModeLabel,
 				func() { state.save() }, nil)
-			page.toggleRow(m.FilesDirectoryTree, m.FilesDirectoryTreeDescription, state.sftpDirectoryTree, hitSettingsDirectoryTree)
+			page.toggleRow(m.FilesDirectoryTree, "", state.sftpDirectoryTree, hitSettingsDirectoryTree)
 		})
 		page.group(m.FilesCommonGroup, func() {
 			settingsChoiceRow(page, m.FilesPathStyle, m.FilesPathDescription, &state.sftpPathInput, settingsPathChoices[:], state.settingsPathLabel,
@@ -652,10 +642,6 @@ func (state *State) restoreSFTPSettings(saved savedState) {
 	state.sftpDownloadDirectory = restoreSFTPDownloadDirectory(saved.SFTPDownloadDirectory)
 	if saved.SFTPTransferFilter >= transferFilterAll && saved.SFTPTransferFilter < transferFilterCount {
 		state.transfers.filter = saved.SFTPTransferFilter
-	}
-	state.sftpPanelSide = layoutcore.ContextLeft
-	if saved.SFTPPanelSide == "right" {
-		state.sftpPanelSide = layoutcore.ContextRight
 	}
 	state.sftpWindowOrder = sftpWindowOrderFromString(saved.SFTPWindowOrder)
 	state.sftpOpenMode = sftpOpenModeFromString(saved.SFTPOpenMode)

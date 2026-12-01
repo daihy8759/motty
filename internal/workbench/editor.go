@@ -100,6 +100,9 @@ type hostEditor struct {
 	// the connection to the pty and shell a gateway permits.
 	interactiveOnly bool
 	sendLocale      bool
+	// deviceConsole is the host's "Network device CLI" switch. It implies the
+	// interactive session only, whose switch then shows checked and inert.
+	deviceConsole bool
 	// agentAccess is the "Allow MCP agents to use this host" switch. It is not
 	// part of the host: it is kept for this computer (see savedState.AgentHosts).
 	agentAccess        bool
@@ -333,7 +336,7 @@ func (editor *hostEditor) validate(hosts []Host, ignoreID uint32, messages i18n.
 		editor.advancedOpen = true
 		return messages.Tools.ErrMoshForwarding
 	}
-	if editor.moshTerminal() && editor.interactiveOnly {
+	if editor.moshTerminal() && (editor.interactiveOnly || editor.deviceConsole) {
 		editor.advancedOpen = true
 		return messages.Tools.ErrMoshInteractive
 	}
@@ -403,6 +406,7 @@ func (editor *hostEditor) load(host Host) {
 	editor.agentForward = host.AgentForward
 	editor.interactiveOnly = host.InteractiveOnly
 	editor.sendLocale = host.SendLocale
+	editor.deviceConsole = host.DeviceConsole
 	editor.noHistory = host.NoHistory
 	editor.loginExpect = loginexpect.Config{}
 	if host.LoginExpect != nil {
@@ -412,7 +416,7 @@ func (editor *hostEditor) load(host Host) {
 	editor.proxy, editor.proxyProfile, editor.proxyBypass = cloneOutboundProxy(host.Proxy), host.ProxyProfile, host.ProxyBypass
 	editor.proxyPassword = ""
 	editor.transfer = host.Transfer
-	editor.advancedOpen = host.isSSH() && (host.Algo != nil || host.ForwardX11 || host.AgentForward || host.InteractiveOnly || host.SendLocale || host.NoHistory || host.IdentitiesOnly || host.LoginCommand != "" || host.LoginCommandPolicy != loginFailureStop)
+	editor.advancedOpen = host.isSSH() && (host.Algo != nil || host.ForwardX11 || host.AgentForward || host.interactiveOnly() || host.SendLocale || host.NoHistory || host.IdentitiesOnly || host.LoginCommand != "" || host.LoginCommandPolicy != loginFailureStop)
 	if idleKeepAliveProtocol(host.Protocol) && (host.IdleKeepAlive > 0 || host.IdleInput != idleInputProtocolDefault) {
 		editor.advancedOpen = true
 	}
@@ -541,6 +545,7 @@ func (editor *hostEditor) host(id uint32) Host {
 		host.AgentForward = editor.agentForward
 		host.InteractiveOnly = editor.interactiveOnly
 		host.SendLocale = editor.sendLocale
+		host.DeviceConsole = editor.deviceConsole
 		host.NoHistory = editor.noHistory
 		host.LoginCommand = editor.value(fieldLoginCommand)
 		host.LoginCommandPolicy = editor.loginFailurePolicy
@@ -608,6 +613,7 @@ func (editor *hostEditor) reset() {
 	editor.authOpen, editor.identityOpen, editor.credentialOpen = false, false, false
 	editor.forwardX11, editor.agentForward, editor.noHistory, editor.transfer = false, false, false, transferAuto
 	editor.loginExpect, editor.loginExpectOpen = loginexpect.Config{}, false
+	editor.interactiveOnly, editor.deviceConsole = false, false
 	editor.agentAccess = false
 	editor.agentAccessChanged = false
 	editor.proxy, editor.proxyPassword = nil, ""

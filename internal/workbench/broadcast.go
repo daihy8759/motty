@@ -383,7 +383,7 @@ func (state *State) clickTerminalTools(id gfx.ID) bool {
 	case id == hitSchemeBrowseAll:
 		state.openSchemeBrowser()
 	case id == hitSettingsHighlightToggle:
-		if state.setBuiltinHighlight(state.highlighting.builtinOff) {
+		if state.setHighlighting(state.highlighting.off) {
 			state.save()
 		}
 	case id == hitSettingsCursorToggle:
@@ -451,7 +451,6 @@ func (state *State) clickTerminalTools(id gfx.ID) bool {
 		}
 	case id == hitImportSessions:
 		state.modal = modalImportSessions
-	case state.clickCredentialSettings(id):
 	case state.clickProxyProfileSettings(id):
 	case state.clickHostTagSettings(id):
 	case id == hitSettingsHighlightManage:
@@ -470,12 +469,6 @@ func (state *State) clickTerminalTools(id gfx.ID) bool {
 		}
 	case id.Scope() == hitAutofillDeleteList:
 		state.askDeleteAutofillRule(item(id))
-	case id == hitSettingsHighlightAdd:
-		state.openHighlightDialog()
-	case id == hitSettingsHighlightImport:
-		state.importHighlightRules()
-	case id.Scope() == hitHighlightDeleteList:
-		state.askDeleteHighlightRule(item(id))
 	case id.Scope() == hitSnippetSendList:
 		state.sendSnippet(item(id))
 		if state.modal == modalNone {

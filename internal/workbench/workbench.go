@@ -211,6 +211,9 @@ var (
 	hitKeysCopyPublic  = tree.ID(keysHits, "keys-copy-public")
 	hitKeysCopyPrivate = tree.ID(keysHits, "keys-copy-private")
 	hitKeysExport      = tree.ID(keysHits, "keys-export")
+	hitKeysMore        = tree.ID(keysHits, "keys-more")
+	hitKeysDeploy      = tree.ID(keysHits, "keys-deploy")
+	hitKeysMenuDismiss = tree.ID(keysHits, "keys-menu-dismiss")
 	hitKeysEdit        = tree.ID(keysHits, "keys-edit")
 	hitKeysRemove      = tree.ID(keysHits, "keys-remove")
 	hitKeysPassphrase  = tree.ID(keysHits, "keys-passphrase")
@@ -575,7 +578,11 @@ type State struct {
 	// terminals and leaves out every page, panel and tool of host management
 	// (see terminal_only.go). It covers the other preferences without changing
 	// them, so turning it off brings the window back as it was.
-	terminalOnly       bool
+	terminalOnly bool
+	// elevated is set for the window of an elevated copy of the program, and
+	// elevatedShell is the shell its first terminal still has to start (elevated.go).
+	elevated           bool
+	elevatedShell      string
 	sidebarEditor      sidebarSettingsUI
 	verticalTabs       verticalTabs
 	tabMenu            tabMenu
@@ -606,6 +613,14 @@ type State struct {
 	forwardList        ui.ListState
 	forwardRowDecl     func(ui.ListRow)
 	keysTable          ui.TableState
+	credentialsTable   ui.TableState
+	credentialRows     credentialTableSource
+	credentialColumns  [3]components.TableColumn
+	// keychainTab is the Keychain page's tab; selectedCredentialID is the
+	// identity its table has selected.
+	keychainTab, keychainChoice uint8
+	keychainTabLabel            func(uint8) string
+	selectedCredentialID        string
 	// hostKeyDeploy runs one batch of public-key installs; its view is the
 	// dialog's selection and results.
 	hostKeyDeploy     hostKeyDeployment
@@ -672,6 +687,10 @@ type State struct {
 	windowVisible func() bool
 	systemKeys    systemKeyCapture
 	winChrome     windowChrome
+	// desktopFocus is the picture of the remote desktop that asked in this
+	// paint for the keyboard back; claimDesktopFocus decides at the end of the
+	// paint, once every control the click may have focused is declared.
+	desktopFocus gfx.ID
 	// desktopBar is a fullscreen remote desktop's floating bar: whether its pin
 	// keeps it visible, the edge it is docked to, and where the pointer is in the
 	// strip and the bar that reveal it. See desktop_fullscreen.go.
@@ -690,17 +709,18 @@ type State struct {
 	importMenu      bool
 	// keysMenu is the open menu under the Keychain page's Add Key button.
 	keysMenu bool
-	// keysExportMenu is the open menu under the Keychain page's Export button:
-	// exporting the private half or deploying its public half to hosts.
-	keysExportMenu    bool
-	hostsBounds       gfx.Rect // the hosts page as last painted; the menus anchor to it
-	hostsGridViewport gfx.Rect // the card grid's absolute viewport as last painted
-	terminalMenu      terminalMenu
-	ghostMenu         ghostMenu
-	hostGroupEditor   text.Editor
-	groupActions      hostGroupActions
-	tabRename         tabRename
-	tabInline         tabInline
+	// keysMore is the open menu under the Keychain page's More button, and
+	// keysRowMenu the one a right click opened on a key's row, at keysRowMenuAt.
+	keysMore, keysRowMenu bool
+	keysRowMenuAt         gfx.Point
+	hostsBounds           gfx.Rect // the hosts page as last painted; the menus anchor to it
+	hostsGridViewport     gfx.Rect // the card grid's absolute viewport as last painted
+	terminalMenu          terminalMenu
+	ghostMenu             ghostMenu
+	hostGroupEditor       text.Editor
+	groupActions          hostGroupActions
+	tabRename             tabRename
+	tabInline             tabInline
 	// pendingFocus asks the click that just ran for the keyboard, for a click
 	// that opened a field of its own and has no event result to carry it out.
 	pendingFocus      gfx.ID
@@ -967,7 +987,6 @@ type State struct {
 	monitorResizeSession    uint32
 	monitorMenuSession      uint32
 	monitorWidth            float32
-	sftpPanelSide           layoutcore.ContextSide
 	sftpPanelWidth          float32
 	sftpBookmarks           []sftpBookmark
 	sftpLocalBookmarks      []string
@@ -1371,6 +1390,8 @@ func New(options Options) *State {
 		post:               options.Post,
 		setMenuBar:         options.SetMenuBar,
 		windowID:           max(1, options.WindowID),
+		elevated:           options.Elevated,
+		elevatedShell:      options.StartShell,
 		revealResults:      make(chan revealResult, 1),
 		nextSessionID:      1,
 		nextHostID:         1,
@@ -1410,6 +1431,7 @@ func New(options Options) *State {
 		winChrome:             windowChrome{remember: options.RememberWindowFrame},
 	}
 	state.localShellMenu.defaultWSLDistro = localshell.DefaultWSLDistro()
+	state.localShellMenu.discover = options.InstalledShells
 	state.fonts.symbol = state.options.TerminalSymbolFont
 	state.refreshEditMenu()
 	// The command drawer shows by default; a saved state may close it.
@@ -1422,6 +1444,7 @@ func New(options Options) *State {
 	// An icon-only button names itself to the keyboard as well as the pointer.
 	state.tooltip.ShowOnFocus()
 	state.setAppearance(appearanceDark)
+	state.highlighting.rules = defaultHighlightRules()
 	state.recompileHighlights()
 	state.attachProtection()
 	if state.appLocked() {
@@ -1452,7 +1475,9 @@ func New(options Options) *State {
 // loadApplicationProfile runs once per window, after the profile can be read.
 func (state *State) loadApplicationProfile() {
 	state.initKnownHosts()
-	state.initSecrets()
+	if !state.elevated {
+		state.initSecrets()
+	}
 	state.starting = true
 	// A fresh window's completion is the automatic list: the menu opens as the
 	// user types, and the inline suggestion is a choice in Settings. Capturing
@@ -1463,7 +1488,7 @@ func (state *State) loadApplicationProfile() {
 	state.initForwardList()
 	state.initProxyList()
 	state.configDefaults = defaultsOf(state.snapshot())
-	config, saved, configBase, report, err := openConfig(state.options.StatePath, state.windowID)
+	config, saved, configBase, report, err := state.openProfile()
 	state.config, state.configBase = config, configBase
 	if config != nil && state.secrets.vault != nil {
 		state.secrets.vault.SetStamper(func() (string, error) {
@@ -1487,13 +1512,16 @@ func (state *State) loadApplicationProfile() {
 	// against, so they are read before the saved state.
 	state.loadDirSchemes()
 	state.restore(saved)
+	state.limitToElevatedTerminals()
 	state.migrateSecretsToHosts(false)
-	if report.outcome == loadOK && err == nil {
+	if report.outcome == loadOK && err == nil && !state.elevated {
 		backupState(state.options.StatePath, saved)
 	}
 	// The metadata journal opens before the first Wake, which is when restored
 	// tabs are dialed: recovery of a previous run's rows must happen first.
-	state.initSessionLogs()
+	if !state.elevated {
+		state.initSessionLogs()
+	}
 	// Dialing waits for the first Wake: the window does not exist yet, so the
 	// connection's wake-ups would have nowhere to go and its progress would
 	// never reach the screen.
@@ -1847,8 +1875,11 @@ func (state *State) EditorFor(hit gfx.ID) *text.Editor {
 			return &state.autofillRules.scope
 		}
 	case modalHighlightRule:
-		if hit == hitHighlightPattern {
+		switch hit {
+		case hitHighlightPattern:
 			return &state.highlighting.pattern
+		case hitHighlightName:
+			return &state.highlighting.name
 		}
 	case modalSnippetGroupRename:
 		if hit == hitSnippetGroupRenameField {
@@ -2018,7 +2049,7 @@ func (state *State) click(id gfx.ID, feedback bool) {
 	if state.clickTerminalInput(id) {
 		return
 	}
-	if state.clickLocalShellPickerSetup(id) {
+	if state.clickLocalShellPickerSetup(id) || state.clickLocalShellPickerElevated(id) {
 		return
 	}
 	switch state.modal {
@@ -2356,6 +2387,8 @@ func (state *State) click(id gfx.ID, feedback bool) {
 		state.openHostDialog()
 	case id == hitImportSSHConfig:
 		state.importSSHConfig()
+	case id == hitLocalTerminalElevated:
+		state.startElevatedTerminal("")
 	case id == hitLocalTerminal || id == hitWindowLocalTerminal:
 		state.openLocalTerminal()
 	case id == hitGitHub:
@@ -2439,6 +2472,7 @@ func (state *State) click(id gfx.ID, feedback bool) {
 	case tree.Within(id.Scope(), proxiesHits):
 		state.clickProxies(id)
 	case state.clickSnippetsPage(id):
+	case state.clickCredentialPage(id):
 	case id == hitInterfaceFontChoose:
 		state.openInterfaceFontPicker()
 	case id == hitSettingsIconColorChoose:
@@ -2624,7 +2658,9 @@ func (state *State) closeActivePane() {
 // terminal on show (the host list, with or without tabs open behind it) has
 // nothing of that kind to close, so the window closes instead.
 func (state *State) closeActivePaneOrTab() {
-	if state.settingsTabActive() {
+	// The page in front, not its bar tab: with the tabs in the sidebar the bar
+	// shows none, yet the page is still what Command+W closes.
+	if state.activeSection == sectionSettings {
 		state.closeSettingsTab()
 		return
 	}
@@ -3674,7 +3710,7 @@ func (state *State) key(event gfx.KeyEvent) gfx.EventResult {
 		state.submitProxyProfile()
 		return gfx.EventResult{Handled: true, Repaint: true}
 	}
-	if state.modal == modalHighlightRule && event.Key == gfx.KeyEnter && event.Target == hitHighlightPattern && !event.Repeat {
+	if state.modal == modalHighlightRule && event.Key == gfx.KeyEnter && (event.Target == hitHighlightPattern || event.Target == hitHighlightName) && !event.Repeat {
 		state.submitHighlightRule()
 		return gfx.EventResult{Handled: true, Repaint: true}
 	}
@@ -3773,7 +3809,7 @@ func (state *State) openHostSession(host Host) *Session {
 			// policy it dialed with, even after the saved host has been edited.
 			algoMode, algoList := host.savedAlgo()
 			if (host.isSSH() && host.ID != localHostID || host.isDesktop()) && (session.dialedAlgoMode != algoMode || session.dialedAlgoList != algoList ||
-				(host.isSSH() && session.interactiveOnly != host.InteractiveOnly) ||
+				(host.isSSH() && (session.interactiveOnly != host.InteractiveOnly || session.deviceConsole != host.DeviceConsole)) ||
 				!session.reuseOptions.Equal(host.SSHOptions) ||
 				session.dialedHostAuth != host.Auth ||
 				session.dialedHostIdentity != host.Identity ||

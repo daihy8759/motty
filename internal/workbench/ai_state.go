@@ -600,6 +600,7 @@ func (state *State) aiGate(mode gate.Mode) gate.Gate {
 		Scope:    gate.NewScope(level),
 		Mode:     mode,
 		Approver: state.aiApprover,
+		Consent:  gate.NewConsent(),
 	}
 }
 
@@ -799,7 +800,8 @@ func (state *State) aiSessionSummary(references ...gate.SessionInfo) string {
 			continue
 		}
 		fmt.Fprintf(&b, "session %s: %s (%s)", sessionHandle(session.ID), session.Title, session.Address)
-		fmt.Fprintf(&b, " [locked default; ready=%t] %s", aiSessionInfo(session).Ready, gate.SessionHostMetadata(target))
+		info := aiSessionInfo(session)
+		fmt.Fprintf(&b, " [locked default; ready=%t]%s %s", info.Ready, aiDesktopNote(info), gate.SessionHostMetadata(target))
 		b.WriteByte('\n')
 	}
 	for _, reference := range references {
@@ -807,14 +809,22 @@ func (state *State) aiSessionSummary(references ...gate.SessionInfo) string {
 			continue
 		}
 		if slices.ContainsFunc(state.ai.extras, func(have gate.SessionInfo) bool { return have.ID == reference.ID }) {
-			fmt.Fprintf(&b, "session %s: %s (%s) [selected by the user alongside the default, like an @%s reference; ready=%t] %s\n",
-				reference.ID, reference.Title, reference.Address, mentionSlug(reference.Title), reference.Ready, gate.SessionHostMetadata(reference))
+			fmt.Fprintf(&b, "session %s: %s (%s) [selected by the user alongside the default, like an @%s reference; ready=%t]%s %s\n",
+				reference.ID, reference.Title, reference.Address, mentionSlug(reference.Title), reference.Ready, aiDesktopNote(reference), gate.SessionHostMetadata(reference))
 			continue
 		}
-		fmt.Fprintf(&b, "session %s: %s (%s) [explicit @%s reference; ready=%t] %s\n",
-			reference.ID, reference.Title, reference.Address, mentionSlug(reference.Title), reference.Ready, gate.SessionHostMetadata(reference))
+		fmt.Fprintf(&b, "session %s: %s (%s) [explicit @%s reference; ready=%t]%s %s\n",
+			reference.ID, reference.Title, reference.Address, mentionSlug(reference.Title), reference.Ready, aiDesktopNote(reference), gate.SessionHostMetadata(reference))
 	}
 	return strings.TrimRight(b.String(), "\n")
+}
+
+// aiDesktopNote marks a remote desktop in the session list of the prompt.
+func aiDesktopNote(info gate.SessionInfo) string {
+	if info.Desktop == "" {
+		return ""
+	}
+	return " [" + info.Desktop + " remote desktop]"
 }
 
 // aiNoSessionNote tells the model there is no terminal while none is open; the

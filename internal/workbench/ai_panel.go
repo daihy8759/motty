@@ -124,6 +124,9 @@ const (
 // plain-text blocks of user messages and tool cards. Offsets are source bytes.
 type aiTextLayout interface {
 	TextLen() int
+	// PlainText is the whole selectable text, read in place: it is only valid
+	// until the block is laid out again.
+	PlainText() string
 	SelectedText(ui.TextRange) string
 	OffsetAt(gfx.Point) (int, bool)
 }
@@ -152,6 +155,19 @@ func (panel *aiPanel) textLength(surface int) int {
 		return layout.TextLen()
 	}
 	return 0
+}
+
+// textOf is the text of one block of conversation text, which a selection by
+// words or lines reads in place to find where the word or line ends.
+func (panel *aiPanel) textOf(surface int) string {
+	row, part := aiTextSurfaceRow(surface)
+	if row < 0 || row >= len(panel.rows) {
+		return ""
+	}
+	if layout := panel.rows[row].textLayout(part); layout != nil {
+		return layout.PlainText()
+	}
+	return ""
 }
 
 // clearAITextSelection drops the selection, a drag in progress included.
@@ -600,6 +616,9 @@ func (state *State) reconcileAIPanelWithMonitor(size gfx.Size) {
 // toggleAIPanel is the window-bar button, the shortcut and the palette entry:
 // it only controls panel visibility, preserving the current page and tab.
 func (state *State) toggleAIPanel() {
+	if state.elevated {
+		return // no agent belongs in an administrator's shell
+	}
 	if state.aiPanelVisible() {
 		state.setAIPanelOpen(false)
 		return
@@ -1042,7 +1061,7 @@ func (state *State) aiPanelPointerGesture(event gfx.PointerEvent) (gfx.EventResu
 	primary := event.Button == gfx.PointerButtonPrimary || event.Button == gfx.PointerButtonNone
 	if event.Kind == gfx.PointerDown && primary {
 		if _, _, ok := aiTextTarget(event.Target); ok {
-			if result := panel.textSelect.Pointer(event, panel.textPointAt); result.Handled {
+			if result := panel.textSelect.PointerWithText(event, panel.textPointAt, panel.textOf); result.Handled {
 				return gfx.EventResult{Handled: true, Repaint: result.Changed, Focus: event.Target}, true
 			}
 		}
@@ -1050,7 +1069,7 @@ func (state *State) aiPanelPointerGesture(event gfx.PointerEvent) (gfx.EventResu
 		// A hovered move does not belong to the press and does not extend the
 		// selection, matching the terminal's drag; leaving the window ends the
 		// drag and keeps what was selected.
-		if result := panel.textSelect.Pointer(event, panel.textPointAt); result.Handled {
+		if result := panel.textSelect.PointerWithText(event, panel.textPointAt, panel.textOf); result.Handled {
 			return gfx.EventResult{Handled: true, Repaint: result.Changed}, true
 		}
 	}
@@ -1097,14 +1116,20 @@ func (state *State) aiPanelPointerGesture(event gfx.PointerEvent) (gfx.EventResu
 	return gfx.EventResult{Handled: true}, true
 }
 
-// aiDrag follows the pointer while the panel's left edge or the message box's top
-// edge is being dragged.
+// aiDrag follows the pointer while the panel's inner edge or the message box's
+// top edge is being dragged.
 func (state *State) aiDrag(event gfx.PointerEvent) gfx.EventResult {
 	ai, panel := &state.ai, &state.ai.panel
 	switch panel.drag {
 	case aiDragWidth:
 		least, most := state.aiPanelLimits(event.Viewport)
-		ai.panelWidth = min(max(panel.dragStart+panel.dragFrom-event.X, least), most)
+		// The divider is the panel's edge toward the content: its left edge on
+		// the right side, its right edge on the left.
+		moved := panel.dragFrom - event.X
+		if state.panelOnLeft(sidePanelAssistant) {
+			moved = -moved
+		}
+		ai.panelWidth = min(max(panel.dragStart+moved, least), most)
 		state.aiPanelSync()
 	case aiDragHeight:
 		ai.composerHeight = max(panel.dragStart+panel.dragFrom-event.Y, 0)
