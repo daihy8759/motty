@@ -800,8 +800,9 @@ func (catalog *hostCatalog) agentHostList() []Host {
 }
 
 // decodeIdentities inspects the private-key files a saved list names, numbering
-// them from 1 and skipping blanks and repeats.
-func decodeIdentities(paths []string, messages keyMessages) []identityRecord {
+// them from 1 and skipping blanks and repeats. secrets is where the passphrases
+// of keys whose public half is locked are read from, or nil where there is none.
+func decodeIdentities(paths []string, messages keyMessages, secrets passwordReader) []identityRecord {
 	var identities []identityRecord
 	for _, path := range paths {
 		if path == "" {
@@ -814,7 +815,7 @@ func decodeIdentities(paths []string, messages keyMessages) []identityRecord {
 		if slices.ContainsFunc(identities, func(identity identityRecord) bool { return identity.Path == absolute }) {
 			continue
 		}
-		identities = append(identities, inspectIdentity(uint32(len(identities))+1, path, messages))
+		identities = append(identities, inspectIdentity(uint32(len(identities))+1, path, messages, secrets))
 	}
 	return identities
 }
@@ -861,7 +862,7 @@ func catalogFromSavedKeeping(saved savedState, systemUser string, messages keyMe
 	catalog := hostCatalog{
 		hosts:         hosts,
 		proxies:       decodeProxies(saved.Proxies, hosts),
-		identities:    decodeIdentities(saved.IdentityFiles, messages),
+		identities:    decodeIdentities(saved.IdentityFiles, messages, nil),
 		credentials:   decodeCredentials(saved.Credentials),
 		proxy:         decodeOutboundProxy(saved.OutboundProxy),
 		systemUser:    systemUser,

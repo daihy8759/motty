@@ -654,6 +654,7 @@ type State struct {
 	selectedBastionTargets map[uint32]bool
 	proxyChecked           map[uint32]bool
 	proxyPendingDeleteID   uint32
+	proxyDeleteFromForm    bool
 	bastionHubs            []bastionHub
 	bastionAllChipText     string
 	bastionAllCountText    string
@@ -918,6 +919,7 @@ type State struct {
 	// asks for through ConPTY does not cover spaces and backspaced cells.
 	terminalCursorProgram bool
 	connectionReconnect   reconnectPolicy
+	closeOnEnd            closeOnEndPolicy
 	restoreConnect        restoreConnectPolicy
 	// What a launch opens once, from the first Wake (see openStartupSessions):
 	// a local terminal, and the saved hosts to connect, by catalog id.
@@ -998,15 +1000,11 @@ type State struct {
 	// sftpTypeIcons is the system icon of each file extension, shared by every
 	// row and every listing. A nil map means none has been asked for yet.
 	sftpTypeIcons map[string]*fileIconSlot
-	// sftpColumnSizeWidth and sftpColumnModifiedWidth are the widths the user
-	// dragged the file lists' columns to; zero until a width was chosen, when
-	// the lists keep their width-based defaults. sftpColumnWidthsChosen says a
-	// drag or a double click has replaced those defaults.
+	// Column widths are keyed by their identity, so a reordered column keeps its width.
 	// sftpColumnModifiedText and sftpColumnShortText are what the modification
 	// time and its year-less form measure at the current interface font and
 	// text size, refreshed on every paint.
-	sftpColumnSizeWidth     float32
-	sftpColumnModifiedWidth float32
+	sftpColumnDraggedWidths sftpColumnMetrics
 	sftpColumnWidthsChosen  bool
 	sftpColumnModifiedText  float32
 	sftpColumnShortText     float32
@@ -1261,6 +1259,8 @@ type State struct {
 	panes                           []Pane
 	paneSplits                      []PaneSplit
 	paneSplitters                   []paneSplitterUI
+	paneRatioUnsaved                bool             // a keyboard resize changed a pane ratio the store does not have yet
+	paneRatioChangedAt              time.Duration    // when the last keyboard resize changed it
 	terminalDrop                    terminalDrop     // the terminal that files being dragged over would be uploaded from
 	terminalPathDrop                terminalPathDrop // the terminal a file window's drag would type the row's path into
 	terminalUploads                 []terminalUploadBatch
@@ -1287,6 +1287,7 @@ type State struct {
 	sudoSFTP                    sudoSFTPDialog
 	passwordInputs              []dialogField
 	passwordQuestions           []sshconn.Question
+	passwordContextScratch      []string
 	passwordError               string
 	passwordDescription         string
 	passwordCredential          string
@@ -1508,6 +1509,9 @@ func New(options Options) *State {
 		_ = json.Unmarshal(prefs, &saved)
 		if state.winChrome.remember {
 			window, _ := configstore.ReadLocal(context.Background(), state.options.StatePath, configFormat, windowKey(state.windowID, buildinfo.Development))
+			if len(window) == 0 && state.windowID == 1 {
+				window, _ = configstore.ReadLocal(context.Background(), state.options.StatePath, configFormat, discardedWindowPlacementKey())
+			}
 			state.restoreWindowPlacement(applyWindowState(saved, window, state.windowID))
 		}
 		state.restoreWindowAppearance(saved)
@@ -2164,6 +2168,9 @@ func (state *State) click(id gfx.ID, feedback bool) {
 		return
 	case modalNewProxy:
 		state.clickProxyDialog(id)
+		return
+	case modalProxyDeleteConfirm:
+		state.clickProxyDeleteConfirm(id)
 		return
 	case modalProxyBatchAssociate:
 		state.clickProxyBatchDialog(id)
@@ -2970,6 +2977,9 @@ func (state *State) connectParsed(parsed connection) {
 	}
 	adhoc.finish()
 	adhoc.Label = adhoc.target
+	if parsed.label != "" {
+		adhoc.Label = parsed.label
+	}
 	state.openParsedHost(adhoc, parsed.files)
 }
 

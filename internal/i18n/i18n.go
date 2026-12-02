@@ -400,6 +400,10 @@ type Messages struct {
 	SettingsConnectionReconnectOff         string
 	SettingsConnectionReconnectThree       string
 	SettingsConnectionReconnectForever     string
+	SettingsCloseOnEnd                     string
+	SettingsCloseOnEndKeep                 string
+	SettingsCloseOnEndClean                string
+	SettingsCloseOnEndAlways               string
 	SettingsShare                          string
 	SettingsShareDescription               string
 	ConnShareRefusedFmt                    string
@@ -887,6 +891,7 @@ type Messages struct {
 	HostKeyForget                  string
 	HostKeyForgetHint              string
 	PasswordTitle                  string
+	VerificationTitle              string // a keyboard-interactive round with no password question
 	PasswordDescription            string
 	PasswordLabel                  string
 	PasswordHint                   string
