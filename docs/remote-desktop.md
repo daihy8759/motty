@@ -240,6 +240,14 @@ DesktopSize; pointer, key and cut-text messages.
   stream itself stays in the clear, so route the connection through SSH when the
   network is not trusted. The server's Diffie-Hellman parameters are bounded
   (512-bit to 4096-bit) and validated before the client computes anything.
+  Authentication signs in the connection, not the Mac's user session: a Mac at
+  its login window (after a restart or a logout, or with its screen locked)
+  shows that window over VNC, and the account password has to be typed there,
+  exactly as with Apple's own Screen Sharing. **Type login password** in the
+  bar (and in the tab menu) types the password the connection was accepted with
+  and presses Return, for a session that authenticated a system account. It
+  runs only when the user asks, because only the user can see that the login
+  window is what the picture shows.
 * Key releases reach the remote on macOS, Windows and X11; they were exercised
   with synthetic key events on the Windows and Linux machines (xdotool,
   `keybd_event`), not with a physical keyboard or an input method. Viva's web
@@ -369,6 +377,26 @@ input device only when a remote application starts recording. Suppress Output wh
 the pane at the host's remote scaling (1600x900 only when the caller supplies
 no size). A server with the RDPEDISP display-control channel follows the pane
 in Fit mode, including fullscreen transitions; otherwise the picture is scaled.
+
+### Multiple monitors
+
+The host's **Use all my monitors for the remote session** switch (RDP only, off
+by default) makes a fullscreen session cover every monitor of this computer,
+as the Windows client's switch of the same name does. Entering fullscreen
+(`Ctrl+Alt+Enter` or the toolbar button) asks Viva for a window over the box
+around all monitors (`Window.SetFullscreenAllMonitors`, `Window.Monitors`) and
+gives the server the monitors through the RDPEDISP monitor layout
+(`MS-RDPEDISP` `DISPLAYCONTROL_MONITOR_LAYOUT`, `Session.ResizeMonitors`): the
+primary monitor at the origin, the others at their places around it, each at
+the host's remote scaling. Leaving fullscreen asks for the pane's single desktop
+again. The layout is sent in the running session, not in the handshake, so it
+needs a server whose display channel announces room for that many monitors
+(`Session.MaxMonitors`); a Windows 10 server accepted two monitors, one left
+of the primary, and made a desktop the size of their bounding box. Without
+that, with one monitor, or where the window cannot span (a Wayland compositor,
+or macOS with "Displays have separate Spaces" on) the session is fullscreen on
+one monitor as before. Only a picture that follows the window (Fit mode) is
+given the monitors.
 
 ### The pointer
 
@@ -579,7 +607,7 @@ than leaving a paste that looks complete.
 ### Limits
 
 Drive, printer, smartcard and USB redirection,
-multiple monitors, dynamic resolution change from the client, RD Gateway,
+multiple monitors other than in fullscreen (see Multiple monitors), RD Gateway,
 Kerberos or certificate-based logon
 (NTLM only), network-level authentication to a domain server that disables NTLM,
 H.264, clipboard formats other than text, images and files, the auto-reconnect

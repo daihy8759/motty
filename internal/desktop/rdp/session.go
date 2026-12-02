@@ -20,6 +20,7 @@ import (
 
 	"motty/internal/desktop"
 	rdpcore "motty/internal/rdpcore"
+	"motty/internal/rdpcore/protocol/disp"
 )
 
 // ErrAuthFailed is returned by Open when the server refused the account or the
@@ -192,7 +193,9 @@ func Open(ctx context.Context, dial desktop.Dialer, address string, opts desktop
 	config.DesktopScaleFactor = scalePercent(opts.Scale)
 	config.Clipboard = opts.Clipboard
 	config.ConsoleSession = opts.Console
-	if opts.StandardSecurity {
+	if opts.TLSOnly {
+		config.Security = rdpcore.SecurityTLSOnly
+	} else if opts.StandardSecurity {
 		config.Security = rdpcore.SecurityStandard
 	}
 	config.LegacyTLS = opts.LegacyTLS
@@ -229,7 +232,7 @@ func Open(ctx context.Context, dial desktop.Dialer, address string, opts desktop
 	// PDU, with no certificate to check first and therefore no handshake step
 	// to ask at. Ask before connecting; the switch has already said that this
 	// layer does not authenticate the server.
-	if opts.StandardSecurity && config.Password == "" {
+	if config.Security == rdpcore.SecurityStandard && config.Password == "" {
 		if err := asking(func() error {
 			password, err := opts.AskPassword()
 			config.Password = password
@@ -310,7 +313,7 @@ func Open(ctx context.Context, dial desktop.Dialer, address string, opts desktop
 	}
 	// Standard RDP Security is requested explicitly, so a connected session
 	// that asked for it has only RC4 under an unauthenticated server key.
-	session.info = desktop.Info{Protocol: "RDP", Name: host, Encrypted: !opts.StandardSecurity}
+	session.info = desktop.Info{Protocol: "RDP", Name: host, Encrypted: config.Security != rdpcore.SecurityStandard}
 	return session, nil
 }
 
@@ -429,6 +432,35 @@ func (session *Session) CanResize() bool { return session.client.CanResize() }
 func (session *Session) Resize(width, height int, scale float32) error {
 	width, height = clampSize(width, height)
 	return session.client.ResizeDisplay(width, height, scalePercent(scale))
+}
+
+var _ desktop.MonitorResizer = (*Session)(nil)
+
+// MaxMonitors is how many monitors the server's display channel accepts, zero
+// until it is open.
+func (session *Session) MaxMonitors() int { return session.client.MaxMonitors() }
+
+// ResizeMonitors asks the server for a desktop of several monitors, keeping the
+// session. A monitor's sides are held to what the display channel accepts and
+// its width made even, as Resize does a single desktop's; the monitors keep
+// the places they were given.
+func (session *Session) ResizeMonitors(monitors []desktop.Monitor) error {
+	if len(monitors) == 0 {
+		return errors.New("rdp: no monitors")
+	}
+	layout := make([]disp.MonitorLayout, len(monitors))
+	for index, monitor := range monitors {
+		width, height := clampSize(monitor.Width, monitor.Height)
+		layout[index] = disp.MonitorLayout{
+			Left: int32(monitor.X), Top: int32(monitor.Y),
+			Width: uint32(width), Height: uint32(height),
+			DesktopScaleFactor: scalePercent(monitor.Scale),
+		}
+		if monitor.Primary {
+			layout[index].Flags = disp.MonitorLayoutPrimary
+		}
+	}
+	return session.client.ResizeMulti(layout)
 }
 
 // translate turns the library's authentication failure into this package's.
@@ -722,7 +754,7 @@ func (session *Session) SetClipboard(text string) error {
 	if !session.opts.Clipboard {
 		return nil
 	}
-	return session.client.SetClipboard(text)
+	return translateClipboardError(session.client.SetClipboard(text))
 }
 
 // SetClipboardImage offers a picture from this computer's clipboard as what the
@@ -731,7 +763,7 @@ func (session *Session) SetClipboardImage(png []byte) error {
 	if !session.opts.Clipboard {
 		return nil
 	}
-	return session.client.SetClipboardImage(png)
+	return translateClipboardError(session.client.SetClipboardImage(png))
 }
 
 // SetClipboardFiles offers files of this computer to the server's clipboard, as a
@@ -742,23 +774,27 @@ func (session *Session) SetClipboardFiles(paths []string) (desktop.FileOffer, er
 	}
 	offer, err := session.client.SetClipboardFiles(paths)
 	result := desktop.FileOffer{Files: offer.Files, Folders: offer.Folders, Bytes: offer.Bytes, Skipped: offer.Skipped, FirstSkipped: offer.FirstSkipped}
+	return result, translateClipboardError(err)
+}
+
+func translateClipboardError(err error) error {
 	switch {
 	case err == nil:
-		return result, nil
+		return nil
 	case errors.Is(err, rdpcore.ErrClipboardFilesUnsupported):
-		return result, desktop.ErrFilesUnsupported
+		return desktop.ErrFilesUnsupported
 	case errors.Is(err, rdpcore.ErrClipboardOff):
-		return result, desktop.ErrClipboardOff
+		return desktop.ErrClipboardOff
 	case errors.Is(err, rdpcore.ErrClipboardNotReady):
-		return result, desktop.ErrClipboardNotReady
+		return desktop.ErrClipboardNotReady
 	case errors.Is(err, rdpcore.ErrNothingToOffer):
-		return result, desktop.ErrNothingToOffer
+		return desktop.ErrNothingToOffer
 	case errors.Is(err, rdpcore.ErrTooManyFiles):
-		return result, desktop.ErrTooManyFiles
+		return desktop.ErrTooManyFiles
 	case errors.Is(err, rdpcore.ErrFileNameTooLong):
-		return result, desktop.ErrPathTooLong
+		return desktop.ErrPathTooLong
 	}
-	return result, err
+	return err
 }
 
 // onPointer records what the server last said about its pointer. It runs on

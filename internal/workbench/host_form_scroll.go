@@ -32,14 +32,15 @@ type hostFormScroll struct {
 	// fieldLabel, fieldAddress, fieldUser, fieldPassphrase and fieldPort are the
 	// endpoint text fields the page declares; fieldIdleInterval and
 	// fieldIdleCustomInput are the probe's custom values.
-	fieldLabel, fieldAddress, fieldUser, fieldPassphrase, fieldPort dialogField
-	fieldIdleInterval, fieldIdleCustomInput                         dialogField
-	fieldAlgoCustom, fieldLoginCommand, fieldOTP                    dialogField
-	fieldResolution                                                 dialogField
-	wslUserField, wslDirectoryField, wslCommandField                dialogField
-	wslDistroField                                                  ui.FormFieldState
-	wslDistroBox                                                    ui.Box
-	wslDistroChoices                                                []string
+	fieldLabel, fieldAddress, fieldUser, fieldPassphrase, fieldPort  dialogField
+	fieldETPort                                                      dialogField
+	fieldIdleInterval, fieldIdleCustomInput                          dialogField
+	fieldAlgoCustom, fieldLoginCommand, fieldLoginPassword, fieldOTP dialogField
+	fieldResolution, fieldNotes                                      dialogField
+	wslUserField, wslDirectoryField, wslCommandField                 dialogField
+	wslDistroField                                                   ui.FormFieldState
+	wslDistroBox                                                     ui.Box
+	wslDistroChoices                                                 []string
 	// authField and portsField are the page form fields of the authentication
 	// choice and the detected serial ports; authBox is the choice itself, kept
 	// for the form's tab ring.
@@ -98,6 +99,9 @@ type hostFormScroll struct {
 	// algoLayout is the algorithm mode this frame's advanced rows were laid out
 	// for, before the page's choice writes the mode a click chose.
 	algoLayout algoMode
+	// loginPasswordLayout is whether this frame's rows include the login command
+	// password, decided before this frame's typing can change the login command.
+	loginPasswordLayout bool
 	// layoutProtocol is the protocol this frame's body was laid out for, before
 	// the page's choice writes the protocol a click chose.
 	layoutProtocol hostProtocol
@@ -129,11 +133,11 @@ type hostFormChoiceIDs struct {
 // hostFormBody is where the host form's body put each control: the slots it
 // paints by hand and the Box each page Choice was declared in.
 type hostFormBody struct {
-	protocol, label, endpoint, group, tags, encoding       ui.Box
-	iconField, colorField, transfer, proxy, jump, advanced ui.Box
-	loginExpect, vncRows                                   ui.Box
-	flow, algo                                             ui.Box
-	backspace                                              ui.Box
+	protocol, label, endpoint, group, tags, notes, encoding ui.Box
+	iconField, colorField, transfer, proxy, jump, advanced  ui.Box
+	loginExpect, vncRows                                    ui.Box
+	flow, algo                                              ui.Box
+	backspace                                               ui.Box
 	// proxyRow and jumpRow are the controls the proxy and jump fields place,
 	// and proxyAction and jumpAction the slots their buttons are painted in.
 	proxyRow, jumpRow       ui.Box
@@ -145,7 +149,7 @@ type hostFormBody struct {
 	advancedHeader, advancedHeaderIcon ui.Box
 	// fields are the page's text fields of this frame, for the tab ring: a control
 	// outside the clipped viewport is still reachable from the keyboard.
-	fields     [10]hostFormFieldRef
+	fields     [16]hostFormFieldRef
 	fieldCount int
 }
 
@@ -169,7 +173,7 @@ func (b *hostFormBody) addField(id gfx.ID, field *dialogField) {
 // slot that exists, so the event pass of a protocol change can still paint the
 // protocol now in effect without a box of its own.
 type hostEndpointSlots struct {
-	address, picker, second, password, third, authentication, identity, passphrase ui.Box
+	address, picker, second, password, third, authentication, identity, passphrase, etPort ui.Box
 }
 
 type hostFormStop struct {

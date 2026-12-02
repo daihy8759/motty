@@ -47,7 +47,12 @@ func agentHostModeFromSaved(value string) agentHostMode {
 // the workbench and the headless MCP server resolve a host the same way. State
 // embeds one; its methods are the State's own.
 type hostCatalog struct {
-	hosts      []Host
+	hosts []Host
+	// hostPlaces is where each host's ID sits in hosts, so a lookup by ID does
+	// not walk the list. The host pickers name every host in every paint, and
+	// walking the list for each of them was quadratic. indexHosts rebuilds it
+	// after the hosts change.
+	hostPlaces map[uint32]int
 	templates  []WorkspaceTemplate
 	proxies    []proxyRecord
 	identities []identityRecord
@@ -154,12 +159,32 @@ func (catalog *hostCatalog) storedLogin(host Host) string {
 }
 
 func (catalog *hostCatalog) hostByID(id uint32) (Host, bool) {
-	for _, host := range catalog.hosts {
-		if host.ID == id {
-			return host, true
+	if place, ok := catalog.hostPlaces[id]; ok && place < len(catalog.hosts) && catalog.hosts[place].ID == id {
+		return catalog.hosts[place], true
+	}
+	// The index does not have the ID: either the hosts changed since it was
+	// built or there is no such host. Find the answer the slow way, without
+	// changing the index, which the next rebuild puts back in step.
+	for place := range catalog.hosts {
+		if catalog.hosts[place].ID == id {
+			return catalog.hosts[place], true
 		}
 	}
 	return Host{}, false
+}
+
+// indexHosts rebuilds hostPlaces from hosts. The catalog calls it after the
+// hosts change: indexHosts reads the list, so it belongs where the list is
+// written, not in a lookup that may run on another goroutine.
+func (catalog *hostCatalog) indexHosts() {
+	if catalog.hostPlaces == nil {
+		catalog.hostPlaces = make(map[uint32]int, len(catalog.hosts))
+	} else {
+		clear(catalog.hostPlaces)
+	}
+	for place := range catalog.hosts {
+		catalog.hostPlaces[catalog.hosts[place].ID] = place
+	}
 }
 
 func (catalog *hostCatalog) hostByConnection(address, user string, port uint16) (Host, bool) {
@@ -635,8 +660,9 @@ func decodeHosts(saved []savedHost, known map[string]uint32, next uint32) (hosts
 			next++
 		}
 		host := Host{
-			ID: id, CatalogID: entry.ID, Label: entry.Label, Group: strings.TrimSpace(entry.Group),
+			ID: id, CatalogID: entry.ID, Label: entry.Label, Group: strings.TrimSpace(entry.Group), Notes: restoredHostNotes(entry.Notes),
 			Address: entry.Address, User: entry.User, Port: entry.Port, System: sshconn.ParseRemoteSystem(entry.System),
+			ProbesAnswered: entry.ProbesAnswered,
 		}
 		if !host.applyTransport(entry.savedTransport) || !validWSLEndpoint(host) {
 			if !kept {
@@ -819,7 +845,19 @@ func connectionKeepAlive(saved savedState) time.Duration {
 // catalogFromSaved is the catalog a saved state describes, built the way the
 // window builds it when it starts, but with nothing to draw and no sessions.
 func catalogFromSaved(saved savedState, systemUser string, messages keyMessages) hostCatalog {
-	hosts, _ := decodeHosts(saved.Hosts, nil, 1)
+	return catalogFromSavedKeeping(saved, systemUser, messages, nil)
+}
+
+// catalogFromSavedKeeping is catalogFromSaved for a reload: a host of previous
+// keeps its run-local number, and the others are numbered after the highest.
+func catalogFromSavedKeeping(saved savedState, systemUser string, messages keyMessages, previous []Host) hostCatalog {
+	known := make(map[string]uint32, len(previous))
+	next := uint32(1)
+	for _, host := range previous {
+		known[host.CatalogID] = host.ID
+		next = max(next, host.ID+1)
+	}
+	hosts, _ := decodeHosts(saved.Hosts, known, next)
 	catalog := hostCatalog{
 		hosts:         hosts,
 		proxies:       decodeProxies(saved.Proxies, hosts),
@@ -832,6 +870,7 @@ func catalogFromSaved(saved savedState, systemUser string, messages keyMessages)
 	}
 	catalog.connectionTimeout, catalog.connectionKeepAlive = connectionTimes(saved)
 	catalog.sshAgent = agentChoiceFromSaved(saved.SSHAgent, saved.SSHAgentPath)
+	catalog.indexHosts()
 	return catalog
 }
 

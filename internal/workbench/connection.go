@@ -235,6 +235,10 @@ type Options struct {
 	// NewWindow creates another independent workbench window through Viva's
 	// application lifecycle. Nil means the host did not enable multi-window.
 	NewWindow func() error
+	// InitialLocalTerminal asks this window to open a local shell after unlock.
+	InitialLocalTerminal *LocalTerminalLaunch
+	// NewLocalTerminalWindow opens a separate window for a command-line request.
+	NewLocalTerminalWindow func(LocalTerminalLaunch) error
 	// OpenContentWindow is Viva's reusable native content-window factory.
 	OpenContentWindow func(app.Config, *gfx.Canvas) (*app.ContentWindow, error)
 	// CloseWindow closes this window the way its close button does. Command+W
@@ -262,6 +266,8 @@ type Options struct {
 	// OpenDirectory chooses one local directory for recursive transfers. Nil
 	// uses app.OpenDirectory.
 	OpenDirectory func(app.OpenDirectoryOptions) (string, error)
+	// OpenDirectories chooses local folders for a single batch upload.
+	OpenDirectories func(app.OpenDirectoryOptions) ([]string, error)
 	// Raise brings this window to the front, for a request from outside (a link,
 	// or a second launch). Nil leaves the window where it is.
 	Raise func()
@@ -383,6 +389,16 @@ type Options struct {
 	// SetClipboardText replaces the system clipboard after the configured OSC
 	// 52 policy permits it. Nil uses app.SetClipboardText.
 	SetClipboardText func(string) error
+	// SetSensitiveClipboardText writes a secret to the system clipboard with
+	// platform privacy hints (excluding clipboard history and cloud sync where
+	// supported) and returns a callback that clears the clipboard only when its
+	// ownership or sequence number has not changed. Nil uses
+	// app.SetSensitiveClipboardText.
+	SetSensitiveClipboardText func(string) (func() (bool, error), error)
+	// SensitiveClipboard reports whether SetSensitiveClipboardText can keep a
+	// secret out of clipboard history and sync on this platform; without it a
+	// password is never offered for copying. Nil asks Viva for the capability.
+	SensitiveClipboard func() bool
 	// ClipboardText reads the system clipboard for an explicit paste shortcut.
 	// Nil uses app.ClipboardText.
 	ClipboardText func() (string, error)
@@ -481,6 +497,9 @@ func (options Options) withDefaults() Options {
 	if options.OpenDirectory == nil {
 		options.OpenDirectory = app.OpenDirectory
 	}
+	if options.OpenDirectories == nil {
+		options.OpenDirectories = app.OpenDirectories
+	}
 	if options.OpenPath == nil {
 		options.OpenPath = app.OpenPath
 	}
@@ -527,6 +546,12 @@ func (options Options) withDefaults() Options {
 	}
 	if options.SetClipboardText == nil {
 		options.SetClipboardText = app.SetClipboardText
+	}
+	if options.SetSensitiveClipboardText == nil {
+		options.SetSensitiveClipboardText = app.SetSensitiveClipboardText
+	}
+	if options.SensitiveClipboard == nil {
+		options.SensitiveClipboard = func() bool { return app.Supports(app.CapabilityClipboardSensitive) }
 	}
 	if options.Executable == nil {
 		options.Executable = executableOf
@@ -657,6 +682,7 @@ const (
 	modalHostKeyDeploy
 	modalAppLock
 	modalRecordingPlayback
+	modalCopyCredentialConfirm
 )
 
 // tone colors a session's headline.
@@ -715,6 +741,7 @@ func (state *State) startConnectionMode(session *Session, host Host, automatic b
 	}
 	if session.term != nil {
 		session.term.recording.stop()
+		state.stopTerminalOutputLog(session.term)
 		session.term.recording.resetSecrets()
 	}
 	if !automatic {
@@ -774,7 +801,17 @@ func (state *State) startConnectionMode(session *Session, host Host, automatic b
 		// An SSH host whose terminal runs over mosh: the SSH connection is the
 		// bootstrap, and the session has no SSH server once it is up.
 		config, _ := state.sshConfigFor(session, host)
-		session.conn = state.newMoshConn(session, host, config)
+		session.conn = state.newBootConn(session, host, config, "mosh", launchMosh)
+		state.finishStartingConnection(session, automatic)
+		return
+	}
+	if host.et() {
+		// An SSH host whose terminal runs over Eternal Terminal: the SSH
+		// connection starts etterminal, and the session has no SSH server once
+		// the terminal is up.
+		config, _ := state.sshConfigFor(session, host)
+		launch := launchET(etDialer(host, state.proxyForHost(host)), session.jumpPath != "")
+		session.conn = state.newBootConn(session, host, config, "et", launch)
 		state.finishStartingConnection(session, automatic)
 		return
 	}
@@ -790,8 +827,8 @@ func (state *State) startConnectionMode(session *Session, host Host, automatic b
 	// terminal (ADR 0025).
 	config.PrimaryShell = true
 	if valid && state.shareConnections == shareConnectionsOn && !avoidShare {
-		if shared, _ := state.shareFrom(session, host); shared != nil {
-			session.conn, session.shared = shared, true
+		if shared, lender := state.shareFrom(session, host); shared != nil {
+			session.conn, session.shared, session.sharedFrom = shared, true, lender.ID
 			state.finishStartingConnection(session, automatic)
 			// Nothing will report that it is connected, so say so now: the shell
 			// starts here instead of on a wake nobody would send.
@@ -1010,7 +1047,9 @@ func (state *State) Wake() {
 		// bound on how many connections one restore opens.
 		state.startRestoredLocalSessions()
 		state.connectRestoredSessions()
-		state.openStartupSessions()
+		if state.options.InitialLocalTerminal == nil {
+			state.openStartupSessions()
+		}
 	}
 	state.applyLinkChange()
 	state.advanceReconnects()
@@ -1114,6 +1153,7 @@ func (state *State) apply(session *Session, status sshconn.Status) {
 		session.method = status.Method
 	}
 	state.adoptSystem(session, status)
+	state.adoptProbesAnswered(session, status)
 	state.adoptProbeRefusal(session, status)
 	switch {
 	case status.EndpointRole == sshconn.EndpointProxyJump && status.Phase != sshconn.PhaseConnected:
@@ -1157,6 +1197,11 @@ func (state *State) apply(session *Session, status sshconn.Status) {
 	case sshconn.PhaseConnected:
 		session.tone = toneOK
 		session.filledSecret = ""
+		session.inheritedPasswordName, session.inheritedPassword = "", ""
+		if session.typedPendingValue != "" {
+			session.typedPasswordName, session.typedPassword = session.typedPendingName, session.typedPendingValue
+			session.typedPendingName, session.typedPendingValue = "", ""
+		}
 		if previousPhase != sshconn.PhaseConnected {
 			state.tell(session, toldBanner, status)
 			state.sayStreamOpened(session)
@@ -1180,6 +1225,8 @@ func (state *State) apply(session *Session, status sshconn.Status) {
 		session.sudoCommands, session.sudoPassword = false, ""
 		state.endDesktop(session)
 		session.pendingSecretName, session.pendingSecretValue = "", ""
+		session.pendingCredentialHostID, session.pendingCredentialID = 0, ""
+		session.forgetTypedPassword()
 		state.stopSessionForwards(session.ID, true)
 		state.closeCompletionPath(session)
 		state.closeSFTP(session)
@@ -1197,6 +1244,8 @@ func (state *State) apply(session *Session, status sshconn.Status) {
 		session.sudoCommands, session.sudoPassword = false, ""
 		state.endDesktop(session)
 		session.pendingSecretName, session.pendingSecretValue = "", ""
+		session.pendingCredentialHostID, session.pendingCredentialID = 0, ""
+		session.forgetTypedPassword()
 		state.stopSessionForwards(session.ID, true)
 		state.closeCompletionPath(session)
 		state.closeSFTP(session)
@@ -1240,6 +1289,12 @@ func (state *State) closeDisconnectedShell(session *Session) {
 	if terminal == nil || terminal.shell == nil {
 		return
 	}
+	// The transfer goroutine owns these bytes until it stops. Waiting here keeps
+	// a binary file off the screen; drawing it would ring the bell for every 0x07.
+	if session.transfer.loop != nil {
+		session.transfer.loop.stop()
+		session.transfer.ownsRead = false
+	}
 	pending := terminal.shell.Drain(terminal.rx[:0])
 	terminal.rx = terminal.rx[:0]
 	// These bytes belong to the transfer. Drawing them rings the bell for every
@@ -1267,6 +1322,7 @@ func (state *State) closeDisconnectedShell(session *Session) {
 		}
 		if len(output) > 0 {
 			terminal.recording.append(state.now(), terminalRecordingOutput, output)
+			state.appendTerminalOutputLog(terminal, output)
 			terminal.write(output)
 			state.goLive(session)
 		}
@@ -1284,6 +1340,7 @@ func (state *State) closeDisconnectedShell(session *Session) {
 	state.abortLoginOnDisconnect(session)
 	terminal.login = loginCommand{}
 	terminal.recording.stop()
+	state.stopTerminalOutputLog(terminal)
 	terminal.recording.resetSecrets()
 	terminal.ended = true
 	terminal.pasteQueue = terminalPasteQueue{}
@@ -1319,11 +1376,39 @@ func shouldAdoptSystem(known, reported sshconn.RemoteSystem, provisional bool) b
 // client's own probes to the interactive session, the only kind it permits. The
 // retry that follows, automatic or by Enter, then opens a shell instead of
 // asking the server the same question again.
+//
+// A server that has run one of the client's probes permits them, so a close
+// that follows a failed probe is the link's, not the server's: a poor network
+// ends connections in the middle of a probe just as a gateway does. Such a host
+// is never saved as interactive-only for it.
 func (state *State) adoptProbeRefusal(session *Session, status sshconn.Status) {
-	if !status.ProbeRefused || !session.host.isSSH() || session.host.interactiveOnly() {
+	if !status.ProbeRefused || session.host.ProbesAnswered || !session.host.isSSH() || session.host.interactiveOnly() {
 		return
 	}
 	state.setHostInteractiveOnly(session)
+}
+
+// adoptProbesAnswered records on the host that its server ran a command probe,
+// for this tab, the saved host and every other tab open on it.
+func (state *State) adoptProbesAnswered(session *Session, status sshconn.Status) {
+	if !status.ProbesAnswered || session.host.ProbesAnswered {
+		return
+	}
+	session.host.ProbesAnswered = true
+	if session.HostID != 0 {
+		for index := range state.hosts {
+			if state.hosts[index].ID == session.HostID {
+				state.hosts[index].ProbesAnswered = true
+				break
+			}
+		}
+		for index := range state.sessions {
+			if state.sessions[index].HostID == session.HostID {
+				state.sessions[index].host.ProbesAnswered = true
+			}
+		}
+	}
+	state.save()
 }
 
 func (state *State) setHostInteractiveOnly(session *Session) {
@@ -1427,7 +1512,7 @@ func (state *State) tellFailure(session *Session, status sshconn.Status) {
 	default:
 		t.say(sgrFail, fmt.Sprintf(m.ConnFailedFmt, status.Err))
 	}
-	if status.ProbeRefused {
+	if status.ProbeRefused && session.host.interactiveOnly() {
 		t.say(sgrWarn, m.ConnProbeRefused)
 	}
 	if session.reconnectPending {
@@ -1668,6 +1753,9 @@ func (state *State) closeModal() {
 	state.passwordInputs = nil
 	state.passwordQuestions = nil
 	state.passwordError = ""
+	state.passwordCredential = ""
+	state.passwordCredentialOpen = false
+	state.passwordCredentialAnchor = gfx.Rect{}
 	state.keyPassphrase = text.Editor{}
 	state.keyPassphraseError = ""
 	state.secrets.unlock = text.Editor{}
@@ -1736,6 +1824,9 @@ func (state *State) clickHostKey(id gfx.ID) {
 // clickPassword handles the password dialog. Cancel and the close button
 // cancel the connection.
 func (state *State) clickPassword(id gfx.ID) {
+	if state.clickPasswordCredential(id) {
+		return
+	}
 	switch id {
 	case hitPasswordSave:
 		state.secrets.save = !state.secrets.save

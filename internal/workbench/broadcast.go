@@ -2,12 +2,13 @@ package workbench
 
 import (
 	"fmt"
-	"github.com/vivaui/viva/components"
-	"github.com/vivaui/viva/gfx"
-	"github.com/vivaui/viva/ui"
 	"slices"
 
 	layoutcore "motty/internal/workspace"
+
+	"github.com/vivaui/viva/components"
+	"github.com/vivaui/viva/gfx"
+	"github.com/vivaui/viva/ui"
 )
 
 // Broadcast input: while a tab is broadcasting, what the user types into one of
@@ -372,6 +373,7 @@ func (state *State) clickTerminalTools(id gfx.ID) bool {
 	case id == hitBroadcastAll:
 		state.toggleBroadcastAll()
 	case state.clickBroadcastMenu(id):
+	case state.clickTerminalEncoding(id):
 	case id.Scope() == hitSettingsSchemeList || id.Scope() == hitSchemeDrawerList:
 		index := item(id)
 		if index < state.schemeTotal() {

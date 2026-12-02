@@ -23,13 +23,13 @@ echo "motty-shell:$PSVersionTable$FISH_VERSION"`
 // banner does not name a full server is not asked at all, and a refusal is
 // reported to the connection the way every optional probe is.
 func (conn *Conn) ProbeShell(ctx context.Context) (path string, kind shellkind.Kind) {
-	if conn.config.interactiveOnly() || !shellProbeSafe(conn.Status().ServerVersion) {
+	if conn.config.interactiveOnly() || !standardImplementation(conn.Status().ServerVersion) {
 		return "", shellkind.Unknown
 	}
 	probes := conn.probeState()
 	probes.begin()
 	data, err := conn.RunCommand(ctx, shellProbe, 4096)
-	probes.end(probeFailure(ctx, conn.ctx, err))
+	conn.endProbeCommand(probeOutcome(ctx, conn.ctx, err))
 	if err != nil {
 		return "", shellkind.Unknown
 	}
@@ -111,7 +111,7 @@ func (conn *Conn) UploadIntegration(ctx context.Context, shellPath, token, direc
 	probes := conn.probeState()
 	probes.begin()
 	output, err := conn.RunCommandInput(ctx, upload, []byte(body), 4096)
-	probes.end(probeFailure(ctx, conn.ctx, err))
+	conn.endProbeCommand(probeOutcome(ctx, conn.ctx, err))
 	if err != nil {
 		return "", err
 	}

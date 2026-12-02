@@ -34,6 +34,7 @@ var (
 	hitDesktopActual     = tree.ID(desktopHits, "actual")
 	hitDesktopCapture    = tree.ID(desktopHits, "capture")
 	hitDesktopCtrlAltDel = tree.ID(desktopHits, "ctrl-alt-del")
+	hitDesktopLogin      = tree.ID(desktopHits, "type-login-password")
 	hitDesktopReconnect  = tree.ID(desktopHits, "reconnect")
 	hitDesktopFullscreen = tree.ID(desktopHits, "fullscreen")
 	hitDesktopBarPin     = tree.ID(desktopHits, "bar-pin")
@@ -99,9 +100,21 @@ type desktopView struct {
 	focusPending bool
 	// width and height are the picture's size as last presented.
 	width, height int
+	// account is the system account the session's server authenticated, when the
+	// session still holds it: a login window of the server's own needs that
+	// password typed (macOS Screen Sharing), and the protocol cannot sign in.
+	// nil when the session named no account.
+	account desktop.AccountSource
 	// resizer is the session when its server can change the picture's size to
 	// follow the pane, nil for one that cannot (VNC).
 	resizer desktop.Resizer
+	// span is the displays a fullscreen window covers when the remote desktop
+	// is made of several monitors, nil when it is one picture of the window;
+	// spanSent says the server was last given such a layout, so that leaving
+	// fullscreen asks for the pane's single desktop again even when its size
+	// happens to be the same.
+	span     []app.Monitor
+	spanSent bool
 	// followScale says the server is asked for the display's scale, not 100%:
 	// the host follows this display, by choice or by the platform's default
 	// (Host.followsDisplayScale). It is fixed
@@ -586,6 +599,13 @@ func (state *State) openDesktop(session *Session) {
 		session.desk.close()
 	}
 	session.desk = newDesktopView(remote, session.host.Clipboard)
+	if account, ok := remote.(desktop.AccountSource); ok {
+		if _, _, held := account.Account(); held {
+			// Only a session that named a system account can type it at a login
+			// window of the server's own; a password-only server cannot.
+			session.desk.account = account
+		}
+	}
 	if _, fixed := session.host.fixedDesktopSize(); fixed {
 		// A host with a chosen resolution keeps it: the server is never asked
 		// to follow the pane, so the picture is scaled to the pane instead.
@@ -649,7 +669,7 @@ func (state *State) pumpDesktop(session *Session) {
 	}
 	view.session.Bells() // a bell has no sound to make here
 	state.finishFileOffers(view)
-	if lister, ok := view.session.(desktop.FileLister); ok && view.clipboard && !view.ended && state.clipboardFilePromises() {
+	if lister, ok := view.session.(desktop.FileLister); ok && view.clipboard && !view.ended {
 		state.pumpDesktopFileList(view, lister)
 	}
 	receivedFiles := false
@@ -662,6 +682,7 @@ func (state *State) pumpDesktop(session *Session) {
 	}
 	if text, ok := view.session.RemoteClipboard(); ok && view.clipboard && !receivedFiles {
 		view.sentClip = text // what the remote has: not to be sent back
+		state.dropPendingRemoteFiles(view)
 		if err := state.options.SetClipboardText(text); err != nil {
 			state.status = fmt.Sprintf(state.messages.StatusClipboardFailedFmt, err)
 		}
@@ -715,10 +736,13 @@ func (state *State) syncClipboard(view *desktopView) {
 		if text == view.sentClip {
 			return
 		}
+		if err := view.session.SetClipboard(text); err != nil {
+			view.sentClip = ""
+			return
+		}
 		view.sentClip = text
 		view.sentImage = imageDigest{}
 		view.files.dropped = false
-		_ = view.session.SetClipboard(text)
 		return
 	}
 	// The clipboard holds no words, and some systems answer a text request on a
@@ -899,7 +923,7 @@ func (view *desktopView) releaseRemoteModifier(key desktop.Key) {
 
 // remoteControlChord presses Ctrl+<r> on the remote side and lets go of it.
 // When the local Command/Meta key is held down on the remote (from macOS
-// Command+C / Command+V), releasing it after pressing Control masks the bare
+// Command+A/C/F/V/X/Z), releasing it after pressing Control masks the bare
 // Windows/Super release so the remote does not open its Start menu or overview,
 // and drops it from view.held so the later physical release is ignored.
 func (view *desktopView) remoteControlChord(r rune) {
@@ -918,6 +942,25 @@ func (view *desktopView) remoteControlChord(r rune) {
 // copyChord presses Ctrl+C on the remote side and lets go of it.
 func (view *desktopView) copyChord() {
 	view.remoteControlChord('c')
+}
+
+// macOSRDPControlRune maps a single-letter Command chord that macOS users
+// expect to behave as Ctrl+<letter> inside a Windows RDP session (Select All,
+// Copy, Find, Cut, Undo) instead of firing as Win+<letter> or triggering a
+// local menu action.
+func macOSRDPControlRune(text string) (rune, bool) {
+	if len(text) != 1 {
+		return 0, false
+	}
+	r := rune(text[0])
+	if r >= 'A' && r <= 'Z' {
+		r += 'a' - 'A'
+	}
+	switch r {
+	case 'a', 'c', 'f', 'x', 'z':
+		return r, true
+	}
+	return 0, false
 }
 
 // releaseMetaBeforeTyping lets go of a held Meta/Command key before SendText
@@ -1065,16 +1108,18 @@ func (state *State) desktopShortcut(view *desktopView, event gfx.KeyEvent) gfx.E
 		}
 		return gfx.EventResult{Handled: true, Repaint: true}
 	}
-	// On macOS, Command+C on an RDP session translates to the remote desktop's
-	// Ctrl+C and claims the chord so the application Edit -> Copy menu entry
-	// does not swallow it into an empty terminal copy.
-	if !event.Release && !view.ended && view.isRDP() &&
-		primaryModifier == gfx.ModifierMeta && event.Modifiers == gfx.ModifierMeta &&
-		strings.EqualFold(event.Text, "c") {
-		if !event.Repeat {
-			view.copyChord()
+	// On macOS, standard editing and find Command chords on an RDP session
+	// translate to the remote desktop's Ctrl+<letter> so they do not fire as
+	// Win+<letter> (e.g. Win+A opening Windows Notification Center) or fall
+	// through to local menu entries.
+	if !event.Release && !view.released && !view.ended && view.isRDP() &&
+		primaryModifier == gfx.ModifierMeta && event.Modifiers == gfx.ModifierMeta {
+		if r, ok := macOSRDPControlRune(event.Text); ok {
+			if !event.Repeat {
+				view.remoteControlChord(r)
+			}
+			return gfx.EventResult{Handled: true}
 		}
-		return gfx.EventResult{Handled: true}
 	}
 	// The paste shortcut of this computer, when what is to be pasted is files: the
 	// text system would paste text (and nothing at all from a clipboard that has
@@ -1345,12 +1390,35 @@ func (state *State) clickDesktop(id gfx.ID) bool {
 			view.desktopUserInput()
 			view.tap([]desktop.Key{desktop.KeyControl, desktop.KeyAlt}, desktop.KeyEvent{Key: desktop.KeyDelete})
 		}
+	case hitDesktopLogin:
+		view.typeLoginPassword()
 	case hitDesktopReconnect:
 		if state.canReconnect(session) {
 			state.reconnect(session)
 		}
 	}
 	return true
+}
+
+// typeLoginPassword types the password of the system account the session's
+// server authenticated at the server's own login window, and presses Return.
+// Authentication signs in the connection, not the user's session: macOS Screen
+// Sharing accepts the account with ARD and still shows its login window, where
+// the password has to be typed by hand. Only the user can know that window is
+// what the picture shows, so this runs only when they ask for it.
+func (view *desktopView) typeLoginPassword() {
+	if view.ended || view.account == nil {
+		return
+	}
+	_, password, ok := view.account.Account()
+	if !ok || password == "" {
+		return
+	}
+	view.desktopUserInput()
+	if err := view.session.SendText(password); err != nil {
+		return
+	}
+	view.tap(nil, desktop.KeyEvent{Key: desktop.KeyEnter})
 }
 
 // declareDesktopBody declares the bars of a remote desktop in its pane: the
@@ -1466,10 +1534,11 @@ func (state *State) declareDesktopTools(c ui.C, session *Session, view *desktopV
 	m := state.messages.Desktop
 	ui.Row(c).Gap(state.theme.Metrics.GapItem).Shrink(0).Items(ui.Center).Children(func() {
 		if bounds.Width >= 760 {
-			label := m.CtrlAltDel
-			button := ui.Button(c, label).XSmall().Ghost().Hit(state.paneIdentity(session, hitDesktopCtrlAltDel), label)
-			if view.ended {
-				button = button.Disabled(true)
+			state.declareDesktopTool(c, session, view, hitDesktopCtrlAltDel, m.CtrlAltDel)
+			if view.account != nil {
+				// A server that signs the account in but runs its own login window
+				// (macOS Screen Sharing) needs that password typed there.
+				state.declareDesktopTool(c, session, view, hitDesktopLogin, m.TypeLoginPassword)
 			}
 		}
 		fitLabel, actualLabel, fullscreenLabel := m.Fit, m.Actual, m.Fullscreen
@@ -1502,6 +1571,15 @@ func (state *State) declareDesktopTools(c ui.C, session *Session, view *desktopV
 			state.declareDesktopResolutionMenu(c, session, view, resolution)
 		}
 	})
+}
+
+// declareDesktopTool declares one text button of the desktop bar, disabled once
+// the connection has ended.
+func (state *State) declareDesktopTool(c ui.C, session *Session, view *desktopView, id gfx.ID, label string) {
+	button := ui.Button(c, label).XSmall().Ghost().Hit(state.paneIdentity(session, id), label)
+	if view.ended {
+		button = button.Disabled(true)
+	}
 }
 
 const (
@@ -1789,7 +1867,8 @@ func (state *State) followDesktop(canvas *gfx.Canvas, view *desktopView) {
 	// A display of another scale is a new target only for a host that follows
 	// it; at 100% the pane's logical size is what the server is given.
 	target := desktopTargetFor(view.area, scale)
-	if target.width <= 0 || target.height <= 0 || target == view.asked {
+	leavingSpan := view.spanSent && view.span == nil
+	if target.width <= 0 || target.height <= 0 || target == view.asked && !leavingSpan {
 		view.settling = false
 		return
 	}
@@ -1803,6 +1882,12 @@ func (state *State) followDesktop(canvas *gfx.Canvas, view *desktopView) {
 	}
 	view.settling = false
 	view.asked = target
+	if monitors, ok := view.resizer.(desktop.MonitorResizer); ok && view.span != nil {
+		view.spanSent = true
+		_ = monitors.ResizeMonitors(desktopMonitorLayout(view.span, target.scale/view.displayScale(), target.scale))
+		return
+	}
+	view.spanSent = false
 	_ = view.resizer.Resize(target.width, target.height, target.scale)
 }
 

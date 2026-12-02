@@ -106,7 +106,7 @@ func openLocal(t testing.TB) (*State, *Session) {
 	skipWithoutUnixShell(t)
 	state := newTestState(t, testOptions(t))
 	state.options.Invalidate = func() {}
-	state.Click(hitLocalTerminal)
+	state.Click(hitHostsLocalTerminal)
 	session, ok := state.sessionByIDPointer(state.activeSessionID)
 	if !ok {
 		t.Fatal("no local session opened")
@@ -123,7 +123,7 @@ func TestLocalTerminalRunsAShellOnThisComputerWithoutDialing(t *testing.T) {
 	skipWithoutUnixShell(t)
 	world, options := newWorld(t)
 	state := newTestState(t, options)
-	state.Click(hitLocalTerminal)
+	state.Click(hitHostsLocalTerminal)
 	session, _ := state.sessionByIDPointer(state.activeSessionID)
 	if session == nil || !session.isLocal() {
 		t.Fatalf("session = %+v", session)
@@ -308,7 +308,7 @@ func TestLocalTerminalIsSavedAndRestoredAsLocalNotAsAHost(t *testing.T) {
 	skipWithoutUnixShell(t)
 	_, options := newWorld(t)
 	first := newTestState(t, options)
-	first.Click(hitLocalTerminal)
+	first.Click(hitHostsLocalTerminal)
 	local, _ := first.sessionByIDPointer(first.activeSessionID)
 	t.Cleanup(func() {
 		if local.term != nil && local.term.shell != nil {
@@ -365,21 +365,27 @@ func TestLocalTerminalReconnectsWithANewShellAfterItEnds(t *testing.T) {
 	localShellOutput(t, state, session, "again-2")
 }
 
-func TestLocalTerminalHasAFixedEntryInTheSidebarAndTheCommandPalette(t *testing.T) {
+func TestLocalTerminalHasOneEntryOnTheHostsToolbarAndTheCommandPalette(t *testing.T) {
 	state := newTestState(t, testOptions(t))
 	for _, size := range []gfx.Size{{Width: 1000, Height: 700}, {Width: 1400, Height: 900}, {Width: 1800, Height: 1000}} {
 		var canvas gfx.Canvas
 		state.Paint(&canvas, size)
-		hit, ok := hitByID(&canvas, hitLocalTerminal)
-		if !ok || hit.Bounds.Y+hit.Bounds.Height > size.Height {
-			t.Fatalf("at %v the sidebar's Local Terminal entry is missing or off screen: %+v, %v", size, hit, ok)
+		hit, ok := hitByID(&canvas, hitHostsLocalTerminal)
+		if !ok || hit.Bounds.X < navigationWidth || hit.Bounds.Y+hit.Bounds.Height > size.Height {
+			t.Fatalf("at %v the hosts toolbar's Local Terminal button is missing, in the sidebar or off screen: %+v, %v", size, hit, ok)
+		}
+		// The sidebar once repeated the entry above Settings; one thing keeps one way in.
+		for _, other := range canvas.Hits() {
+			if other.Label == state.messages.LocalTerminal && other.Bounds.X < navigationWidth {
+				t.Fatalf("the sidebar still names %q: %+v", state.messages.LocalTerminal, other)
+			}
 		}
 	}
 	state.openCommandPalette()
 	found := false
 	palette := &state.commandPalette
 	for index := 0; index < len(palette.entries); index++ {
-		if palette.entries[index].target == hitLocalTerminal {
+		if palette.entries[index].target == hitHostsLocalTerminal {
 			found = true
 		}
 	}
@@ -464,5 +470,20 @@ func TestLocalTerminalOpensOffTheWindowWhenNeeded(t *testing.T) {
 	missing := newLocalConn(filepath.Join(t.TempDir(), "no-such-shell"), networkProxyDirect)
 	if shell, err := missing.OpenShell(sshconn.ShellConfig{Cols: 80, Rows: 24}); err == nil || shell != nil {
 		t.Fatalf("a missing shell opened as %v, %v", shell, err)
+	}
+}
+
+// A shell the user gave arguments starts as itself with them: the startup
+// script that reports a Bash or Zsh folder owns the shell's arguments, so it
+// stays out of the way instead of dropping them.
+func TestLocalShellWithUserArgsStartsWithoutTheIntegrationScript(t *testing.T) {
+	report := sshconn.ShellConfig{IntegrateShell: true, IntegrationToken: "token"}
+	plain := (&localConn{shell: "/bin/bash"}).shellConfig(report, "linux")
+	if plain.Shell != "/bin/sh" {
+		t.Fatalf("without arguments Bash starts through %q, want the integration script", plain.Shell)
+	}
+	custom := (&localConn{shell: "/bin/bash", args: []string{"--norc"}}).shellConfig(report, "linux")
+	if custom.Shell != "/bin/bash" || !slices.Equal(custom.UserArgs, []string{"--norc"}) {
+		t.Fatalf("with arguments Bash starts as %q %q, want itself with the user's arguments", custom.Shell, custom.UserArgs)
 	}
 }

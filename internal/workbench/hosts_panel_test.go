@@ -46,14 +46,14 @@ func TestHostsPanelSharesTheContentAreaWithTheTerminals(t *testing.T) {
 	if !state.hostsPanel.open || open.X <= closed.X || open.Width >= closed.Width {
 		t.Fatalf("open panel left the terminals %+v, was %+v", open, closed)
 	}
-	if got := open.X - closed.X; got != state.hostsPanelExtent(closed.Width) {
-		t.Errorf("the terminals start %v in, the panel takes %v", got, state.hostsPanelExtent(closed.Width))
+	if got, want := open.X-closed.X, state.windowDockPlan(panelWide).at[sidePanelHosts].Divider.Right()-closed.X; got != want {
+		t.Errorf("the terminals start %v in, the panel and its divider take %v", got, want)
 	}
 	if open.X+open.Width != closed.X+closed.Width {
 		t.Errorf("the panel moved the terminals' far edge: %+v vs %+v", open, closed)
 	}
 	narrow := gfx.Size{Width: hostsPanelMinFrame - 1, Height: 900}
-	if state.hostsPanelExtent(narrow.Width) != 0 {
+	if state.windowDockPlan(narrow).docked(sidePanelHosts) {
 		t.Error("a window too narrow to share still shows the panel")
 	}
 	state.Click(hitHostsPanel)
@@ -79,6 +79,36 @@ func TestHostsPanelConnectsAHostOnDoubleClick(t *testing.T) {
 	state.Pointer(gfx.PointerEvent{Kind: gfx.PointerDown, Button: gfx.PointerButtonPrimary, ClickCount: 2, Target: target, Viewport: panelWide})
 	if len(state.sessions) != before+1 || state.sessions[len(state.sessions)-1].HostID != 2 {
 		t.Fatalf("a double click on beta left %d sessions, want %d for host 2", len(state.sessions), before+1)
+	}
+}
+
+// A triple click on a host row in the session manager opens that host once:
+// the panel stays beside the new tab, so the third press lands on the same
+// row, and it only selects it there instead of connecting again (#1921).
+func TestHostsPanelTripleClickConnectsOnce(t *testing.T) {
+	state := hostsPanelFixture(t)
+	row, ok := hostsPanelRowOf(state, "beta")
+	if !ok {
+		t.Fatalf("beta is not listed: %+v", state.hostsPanel.rows)
+	}
+	target := state.hostsPanel.tree.RowID(row)
+	before := len(state.sessions)
+	for clicks := 1; clicks <= 3; clicks++ {
+		state.Pointer(gfx.PointerEvent{Kind: gfx.PointerDown, Button: gfx.PointerButtonPrimary, ClickCount: clicks, Target: target, Viewport: panelWide})
+		state.Pointer(gfx.PointerEvent{Kind: gfx.PointerUp, Button: gfx.PointerButtonPrimary, ClickCount: clicks, Target: target, Viewport: panelWide})
+		state.Paint(&gfx.Canvas{}, panelWide)
+	}
+	if !state.hostsPanel.open {
+		t.Fatal("connecting closed the panel")
+	}
+	if got := len(state.sessions); got != before+1 {
+		t.Fatalf("a triple click on beta left %d sessions, want %d", got, before+1)
+	}
+	if session := state.sessions[len(state.sessions)-1]; session.HostID != 2 {
+		t.Fatalf("the new session is for host %d, want 2", session.HostID)
+	}
+	if state.hostsPanel.selected != 2 {
+		t.Fatalf("the third press left host %d selected, want 2", state.hostsPanel.selected)
 	}
 }
 

@@ -48,13 +48,27 @@ var (
 )
 
 type ConflictError struct {
-	Path string
+	Path                string
+	source, destination os.FileInfo
 }
 
 func (err *ConflictError) Error() string {
 	return fmt.Sprintf("%s: %s", ErrDestinationExists, err.Path)
 }
 func (err *ConflictError) Is(target error) bool { return target == ErrDestinationExists }
+
+func (err *ConflictError) uploadDetails() *UploadConflictDetails {
+	if err.source == nil || err.destination == nil || !err.source.Mode().IsRegular() || !err.destination.Mode().IsRegular() {
+		return nil
+	}
+	return &UploadConflictDetails{
+		RemotePath:    err.Path,
+		LocalSize:     err.source.Size(),
+		RemoteSize:    err.destination.Size(),
+		LocalModTime:  err.source.ModTime(),
+		RemoteModTime: err.destination.ModTime(),
+	}
+}
 
 // Operation identifies the request that produced a Result.
 type Operation uint8
@@ -119,6 +133,13 @@ const (
 	TransferInterrupted
 )
 
+// UploadConflictDetails compares the two regular files at the time of a conflict.
+type UploadConflictDetails struct {
+	RemotePath                  string
+	LocalSize, RemoteSize       int64
+	LocalModTime, RemoteModTime time.Time
+}
+
 type TransferSnapshot struct {
 	ID          uint64
 	Operation   Operation
@@ -134,6 +155,8 @@ type TransferSnapshot struct {
 	// read it. A resume adopts the acknowledged prefix only while the source is
 	// still that file: the size alone cannot tell an in-place edit apart.
 	SourceModTime time.Time
+	// UploadConflict is a read-only comparison for this attempt, when available.
+	UploadConflict *UploadConflictDetails
 	// BytesPerSecond is the recent speed of a running transfer, smoothed; zero
 	// until there is something to measure and while paused.
 	BytesPerSecond int64
@@ -449,6 +472,9 @@ type Worker struct {
 	dropTimes    bool // the zero value keeps times
 	handles      *handleBudget
 	largeUploads chan struct{}
+	// filenames is the encoding the server's file names are in, set by
+	// SetFilenameEncoding; nil or "" means UTF-8.
+	filenames atomic.Pointer[string]
 }
 
 func NewWorker(open func() (Remote, error), notify func()) *Worker {
@@ -1218,6 +1244,7 @@ func (worker *Worker) Retry(id uint64, policy ExistingPolicy) bool {
 	}
 	record.snapshot.State = TransferQueued
 	record.snapshot.Error = ""
+	record.snapshot.UploadConflict = nil
 	record.snapshot.FilesDone = 0
 	record.snapshot.BytesDone = 0
 	record.snapshot.Resumed = 0
@@ -1493,6 +1520,10 @@ func (worker *Worker) finishTransfer(id uint64, result Result) {
 			record.snapshot.Error = result.Err.Error()
 			record.snapshot.Retryable = true
 			record.conflict = errors.Is(result.Err, ErrDestinationExists)
+			var conflict *ConflictError
+			if result.Operation == OperationUpload && errors.As(result.Err, &conflict) {
+				record.snapshot.UploadConflict = conflict.uploadDetails()
+			}
 		default:
 			record.snapshot.State = TransferCompleted
 			record.snapshot.Retryable = false
@@ -1944,7 +1975,11 @@ func (worker *Worker) upload(client Remote, next request, generation uint64) (fi
 		if worker.stopped(generation, next.id) {
 			return 0, 0, 0, ErrCanceled
 		}
-		remotePath, err := joinRemoteWithin(next.remote, item.relative)
+		relative, err := worker.remoteRelative(item.relative)
+		if err != nil {
+			return 0, 0, 0, err
+		}
+		remotePath, err := joinRemoteWithin(next.remote, relative)
 		if err != nil {
 			return 0, 0, 0, err
 		}
@@ -1957,7 +1992,11 @@ func (worker *Worker) upload(client Remote, next request, generation uint64) (fi
 			}
 			levels[depth] = append(levels[depth], remotePath)
 		case item.link != "":
-			links = append(links, plannedLink{remote: remotePath, target: item.link})
+			target, err := worker.remoteRelative(item.link)
+			if err != nil {
+				return 0, 0, 0, err
+			}
+			links = append(links, plannedLink{remote: remotePath, target: target})
 		default:
 			filesPlan = append(filesPlan, plannedUpload{local: item.local, remote: remotePath, info: item.info})
 		}
@@ -2998,7 +3037,7 @@ func (worker *Worker) uploadStreamWithOptions(client transferRemote, openSource 
 			return 0, 0, &ConflictError{Path: remotePath}
 		}
 		if policy == ExistingFail {
-			return 0, 0, &ConflictError{Path: remotePath}
+			return 0, 0, &ConflictError{Path: remotePath, source: sourceInfo, destination: finalInfo}
 		}
 		if policy == ExistingSkip {
 			// Already there: counted as done, not copied.
@@ -3476,7 +3515,7 @@ func (worker *Worker) download(client Remote, next request, generation uint64) (
 		}
 		localPath := next.local
 		if rootIsDirectory && item.relative != "." {
-			localPath, err = joinLocalWithin(next.local, item.relative)
+			localPath, err = joinLocalWithin(next.local, worker.localRelative(item.relative))
 			if err != nil {
 				return files, bytes, resumed, err
 			}
@@ -3488,7 +3527,7 @@ func (worker *Worker) download(client Remote, next request, generation uint64) (
 			continue
 		}
 		if item.link != "" {
-			if err := putLocalLink(localPath, item.link, next.policy); err != nil {
+			if err := putLocalLink(localPath, worker.localRelative(item.link), next.policy); err != nil {
 				return files, bytes, resumed, err
 			}
 			continue

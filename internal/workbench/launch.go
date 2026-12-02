@@ -124,11 +124,19 @@ func (state *State) afterEvent(result *gfx.EventResult) {
 // runLaunches starts the requests that came in, one at a time, while no dialog
 // is in the way. It reports whether it started any.
 func (state *State) runLaunches() bool {
-	ran := len(state.launchBacklog) > 0 && state.launchReady()
+	ran := false
+	if request := state.options.InitialLocalTerminal; request != nil && !state.restorePending && state.launchReady() {
+		state.options.InitialLocalTerminal = nil
+		if !state.elevated {
+			state.openInitialLocalTerminal(*request)
+		}
+		ran = true
+	}
 	for len(state.launchBacklog) > 0 && state.launchReady() {
 		args := state.launchBacklog[0]
 		state.launchBacklog = slices.Delete(state.launchBacklog, 0, 1)
 		state.openLaunch(args)
+		ran = true
 	}
 	return ran
 }
@@ -152,6 +160,14 @@ func (state *State) openLaunch(args []string) {
 			return
 		}
 		state.openLocalTerminalAt(directory)
+		return
+	}
+	if request, ok := ParseLocalTerminalLaunch(args); ok {
+		if !state.elevated && state.options.NewLocalTerminalWindow != nil {
+			if err := state.options.NewLocalTerminalWindow(request); err != nil {
+				state.showActionFailure(state.messages.NewWindow, err, state.messages.ActionFeedback.NewWindowFailed)
+			}
+		}
 		return
 	}
 	if shell, ok := ParseElevatedTerminal(args); ok && state.elevated {

@@ -33,6 +33,7 @@ var (
 	hitSFTPBookmarkList    = tree.ID(sftpHits, "sftp-bookmark-list")
 	hitSFTPBookmarkDismiss = tree.ID(sftpHits, "sftp-bookmark-dismiss")
 	hitSFTPExtract         = tree.ID(sftpHits, "sftp-extract")
+	hitSFTPExtractDirect   = tree.ID(sftpHits, "sftp-extract-direct")
 	hitSFTPCompress        = tree.ID(sftpHits, "sftp-compress")
 	hitSFTPLocateTerminal  = tree.ID(sftpHits, "sftp-locate-terminal")
 	hitSFTPDialogField2    = tree.ID(sftpHits, "sftp-dialog-field2")
@@ -49,7 +50,7 @@ var (
 	hitSettingsPathInput            = tree.ID(sftpHits, "settings-path-input")
 	hitSettingsFollowSetup          = tree.ID(sftpHits, "settings-follow-setup")
 	hitSettingsPanelAutoOpen        = tree.ID(sftpHits, "settings-panel-auto-open")
-	hitSettingsClearUploads         = tree.ID(sftpHits, "settings-clear-uploads")
+	hitSettingsClearCompleted       = tree.ID(sftpHits, "settings-clear-completed")
 	hitSettingsTransferAutoOpen     = tree.ID(sftpHits, "settings-transfer-auto-open")
 	hitSettingsDirectoryTree        = tree.ID(sftpHits, "settings-directory-tree")
 	hitSettingsPanelLeft            = tree.ID(sftpHits, "settings-panel-left")
@@ -133,7 +134,7 @@ func (state *State) openSFTPLinkDialog(view *sftpView) {
 	view.dialogEntry = sftpclient.Entry{}
 	view.dialogError = ""
 	if entry, ok := state.selectedSFTPEntry(view); ok {
-		view.dialogEditor2.Insert(entry.Name) // a link to what is selected is the usual wish
+		view.dialogEditor2.Insert(view.displayFilename(entry.Name)) // a link to what is selected is the usual wish
 	}
 	view.dialog = sftpDialogSymlink
 }
@@ -153,8 +154,18 @@ func (state *State) submitSFTPLink(view *sftpView) bool {
 		view.dialogError = m.LinkErrorTarget
 		return false
 	}
-	linkPath := sftpRemotePath(view.path, name)
-	if !view.worker.Symlink(linkPath, target) {
+	remoteName, err := view.remoteFilename(name)
+	if err != nil {
+		view.dialogError = state.sftpNameEncodingError(view, name)
+		return false
+	}
+	remoteTarget, err := view.remoteFilename(target)
+	if err != nil {
+		view.dialogError = state.sftpNameEncodingError(view, target)
+		return false
+	}
+	linkPath := sftpRemotePath(view.path, remoteName)
+	if !view.worker.Symlink(linkPath, remoteTarget) {
 		view.dialogError = state.messages.SFTPUnavailable
 		return false
 	}
@@ -208,11 +219,9 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// extractCommand is the command that unpacks archive into a new folder next to
-// it. Check the unpacker before creating anything, and refuse an existing
-// destination, including a dangling symbolic link. ZIP never prompts for input.
-func extractCommand(kind archiveKind, archive, folder string) string {
-	var unpack, tool string
+// extractSetup returns the server tool/locale checks and unpack command for kind.
+func extractSetup(kind archiveKind, archive string) (checks, unpack string, ok bool) {
+	var tool string
 	switch kind {
 	case archiveZip:
 		tool = "unzip"
@@ -221,16 +230,37 @@ func extractCommand(kind archiveKind, archive, folder string) string {
 		tool = "tar"
 		unpack = "tar -xf " + shellQuote(archive)
 	default:
-		return ""
+		return "", "", false
 	}
-	checks := archiveToolCheck(tool)
+	checks = archiveToolCheck(tool)
 	if kind == archiveZip {
 		checks += archiveUTF8Locale()
+	}
+	return checks, unpack, true
+}
+
+// extractCommand is the command that unpacks archive into a new folder next to
+// it. Check the unpacker before creating anything, and refuse an existing
+// destination, including a dangling symbolic link. ZIP never prompts for input.
+func extractCommand(kind archiveKind, archive, folder string) string {
+	checks, unpack, ok := extractSetup(kind, archive)
+	if !ok {
+		return ""
 	}
 	return "( " + checks + archiveDestinationCheck(folder) +
 		"mkdir -- " + shellQuote(folder) + " && cd -- " + shellQuote(folder) + " || exit; " +
 		unpack + "; result=$?; if [ \"$result\" -ne 0 ]; then rmdir -- " + shellQuote(folder) +
 		" 2>/dev/null || :; fi; exit \"$result\" ) 2>&1"
+}
+
+// extractCurrentCommand unpacks archive directly inside directory without
+// creating a wrapper folder. Check the unpacker before entering directory.
+func extractCurrentCommand(kind archiveKind, archive, directory string) string {
+	checks, unpack, ok := extractSetup(kind, archive)
+	if !ok {
+		return ""
+	}
+	return "( " + checks + "cd -- " + shellQuote(directory) + " || exit; " + unpack + " ) 2>&1"
 }
 
 func (state *State) selectedArchive(session *Session, view *sftpView) (sftpclient.Entry, bool) {
@@ -253,8 +283,9 @@ func (state *State) openSFTPExtractDialog(view *sftpView) {
 	view.dialogEditor, view.dialogEditor2 = text.Editor{}, text.Editor{}
 	view.dialogEntry = entry
 	view.archiveDirectory = view.path
+	view.extractIntoCurrent = false
 	view.dialogError = ""
-	view.dialogEditor.Insert(archiveFolderName(entry.Name))
+	view.dialogEditor.Insert(archiveFolderName(view.displayFilename(entry.Name)))
 	view.dialog = sftpDialogExtract
 }
 
@@ -264,22 +295,35 @@ func (state *State) submitSFTPExtract(view *sftpView) bool {
 	if !ok || session.conn == nil {
 		return false
 	}
-	folder := strings.TrimSpace(view.dialogEditor.String())
-	if folder == "" || strings.ContainsAny(folder, "/\x00") || folder == "." || folder == ".." {
-		view.dialogError = m.ExtractErrorFolder
-		return false
-	}
 	entry := view.dialogEntry
 	kind := archiveKindOf(entry.Name)
 	directory := view.archiveDirectory
 	if directory == "" {
 		directory = view.path
 	}
-	command := extractCommand(kind, path.Join(directory, entry.Name), path.Join(directory, folder))
+	if view.extractIntoCurrent {
+		command := extractCurrentCommand(kind, path.Join(directory, entry.Name), directory)
+		if command == "" {
+			return false
+		}
+		state.startSFTPArchive(session, view, directory, entry.Name, path.Base(directory), command, false)
+		return true
+	}
+	folder := strings.TrimSpace(view.dialogEditor.String())
+	if folder == "" || strings.ContainsAny(folder, "/\x00") || folder == "." || folder == ".." {
+		view.dialogError = m.ExtractErrorFolder
+		return false
+	}
+	remoteFolder, err := view.remoteFilename(folder)
+	if err != nil {
+		view.dialogError = state.sftpNameEncodingError(view, folder)
+		return false
+	}
+	command := extractCommand(kind, path.Join(directory, entry.Name), path.Join(directory, remoteFolder))
 	if command == "" {
 		return false
 	}
-	state.startSFTPArchive(session, view, directory, entry.Name, folder, command, false)
+	state.startSFTPArchive(session, view, directory, entry.Name, remoteFolder, command, false)
 	return true
 }
 
@@ -398,7 +442,7 @@ func (state *State) paintFilesSettings(page *settingsPage) {
 		page.group(m.FilesPanelGroup, func() {
 			page.toggleRow(m.FilesPanelAutoOpen, "", state.sftpPanelAutoOpen, hitSettingsPanelAutoOpen)
 			page.toggleRow(m.FilesTransferAutoOpen, "", !state.sftpTransferAutoOpenOff, hitSettingsTransferAutoOpen)
-			page.toggleRow(m.FilesClearUploads, m.FilesClearUploadsDescription, state.sftpClearUploads, hitSettingsClearUploads)
+			page.toggleRow(m.FilesClearCompleted, m.FilesClearCompletedDescription, state.sftpClearCompleted, hitSettingsClearCompleted)
 			page.toggleRow(m.FilesFollow, m.FilesFollowDescription, !state.sftpFollowOff, hitSettingsFollowToggle)
 			page.toggleRow(m.FilesTerminalFollow, m.FilesTerminalFollowDescription, state.sftpTerminalFollow, hitSettingsTerminalFollowToggle)
 			page.actionRow(m.FilesFollowSetup, m.FilesFollowSetupDescription, false,
@@ -474,8 +518,8 @@ func (state *State) clickFilesSettings(id gfx.ID) bool {
 	case hitSettingsTransferAutoOpen:
 		state.sftpTransferAutoOpenOff = !state.sftpTransferAutoOpenOff
 		state.save()
-	case hitSettingsClearUploads:
-		state.sftpClearUploads = !state.sftpClearUploads
+	case hitSettingsClearCompleted:
+		state.sftpClearCompleted = !state.sftpClearCompleted
 		state.save()
 	case hitSettingsDirectoryTree:
 		state.sftpDirectoryTree = !state.sftpDirectoryTree
@@ -630,7 +674,7 @@ func (state *State) restoreSFTPSettings(saved savedState) {
 	state.sftpTerminalFollow = saved.SFTPTerminalFollow
 	state.sftpPathInput = saved.SFTPPathInput
 	state.sftpPanelAutoOpen = saved.SFTPPanelAutoOpen
-	state.sftpClearUploads = saved.SFTPClearUploads
+	state.sftpClearCompleted = saved.SFTPClearCompleted
 	state.sftpTransferAutoOpenOff = saved.SFTPTransferAutoOpenOff
 	state.sftpDirectoryTree = saved.SFTPDirectoryTree
 	state.sftpShowHidden = !saved.SFTPHiddenOff

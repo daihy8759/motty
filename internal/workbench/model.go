@@ -21,6 +21,7 @@ type Host struct {
 	Label     string
 	Group     string
 	Tags      string
+	Notes     string
 	Icon      hostIcon
 	Color     string // optional #RRGGBB connection accent
 	Address   string
@@ -34,7 +35,10 @@ type Host struct {
 	// value is SSH itself; terminalMosh bootstraps mosh-server over SSH and
 	// carries the terminal over UDP. It is meaningful only for protocolSSH.
 	Terminal hostTerminal
-	Line     serial.Settings
+	// ETPort is etserver's port for an Eternal Terminal host: it differs from
+	// the SSH port, which the bootstrap uses.
+	ETPort uint16
+	Line   serial.Settings
 	// Backspace is the byte the Backspace key sends: DEL, or Ctrl+H for a
 	// console whose line editor erases on BS alone, or an SSH server that
 	// expects BS. It is also the pty's erase character for an SSH host.
@@ -74,6 +78,12 @@ type Host struct {
 	// and is learned from the server that refuses the first probe.
 	InteractiveOnly bool
 	SendLocale      bool
+	// ProbesAnswered records that this host's server has run one of the
+	// client's command probes, so it permits command sessions. It is what tells
+	// a connection that ended during a probe on a poor link from a gateway that
+	// refuses probes, and keeps the first from being saved as InteractiveOnly.
+	// It is learned from connections, not set in the host form.
+	ProbesAnswered bool
 	// DeviceConsole says this host's interactive session is a network device's
 	// command line, not a shell: commands typed for the user go in as they are
 	// and end at the device's prompt, with no exit status. A device takes
@@ -129,7 +139,10 @@ type Host struct {
 	// one. NoAudio is an RDP host's too: the server is asked for no audio, and
 	// this computer opens no output device for the session. Microphone is an
 	// RDP host's too: this computer's default microphone is redirected to the
-	// server when a remote application records. StandardSecurity is
+	// server when a remote application records. AllMonitors is an RDP host's
+	// too: a fullscreen session covers every monitor of this computer, as
+	// the Windows client's "Use all my monitors" does, when the server accepts
+	// several monitors. StandardSecurity is
 	// an RDP host's as well: the connection uses Standard RDP Security alone,
 	// with no TLS or NLA, for a server that requires it. LegacyTLS is an RDP
 	// host's too: the TLS offer includes the RSA key exchange suites (AES-CBC
@@ -141,7 +154,9 @@ type Host struct {
 	Console          bool
 	NoAudio          bool
 	Microphone       bool
+	AllMonitors      bool
 	StandardSecurity bool
+	TLSOnly          bool // use TLS without CredSSP
 	LegacyTLS        bool
 	Chromeless       bool
 	// ColorDepth, PreferredEncoding and Effects are a remote desktop host's
@@ -168,6 +183,10 @@ type Host struct {
 	// target is how the address column shows the destination: the host name,
 	// plus the port when it is not the default. Built once, not per paint.
 	target string
+	// notesTip and notesTipSource cache the truncated hover tooltip of Notes so
+	// warm host-catalog paints perform no allocations. Built in finish.
+	notesTipSource string
+	notesTip       string
 }
 
 type reuseHostPolicy struct {
@@ -184,7 +203,9 @@ type reuseHostPolicy struct {
 	console          bool
 	noAudio          bool
 	microphone       bool
+	allMonitors      bool
 	standardSecurity bool
+	tlsOnly          bool
 	legacyTLS        bool
 	interactiveOnly  bool
 	deviceConsole    bool
@@ -199,8 +220,8 @@ type reuseHostPolicy struct {
 func reusePolicyFor(host Host) reuseHostPolicy {
 	policy := reuseHostPolicy{line: host.Line, backspace: host.Backspace, encoding: host.Encoding, user: host.User,
 		localShell: host.localShell, viaSSH: host.ViaSSH, clipboard: host.Clipboard,
-		console: host.Console, noAudio: host.NoAudio, microphone: host.Microphone, standardSecurity: host.StandardSecurity,
-		legacyTLS: host.LegacyTLS, interactiveOnly: host.InteractiveOnly, deviceConsole: host.DeviceConsole,
+		console: host.Console, noAudio: host.NoAudio, microphone: host.Microphone, allMonitors: host.AllMonitors, standardSecurity: host.StandardSecurity,
+		tlsOnly: host.TLSOnly, legacyTLS: host.LegacyTLS, interactiveOnly: host.InteractiveOnly, deviceConsole: host.DeviceConsole,
 		colorDepth: host.ColorDepth, desktopEncoding: host.PreferredEncoding, effects: host.desktopEffects(),
 		desktopWidth: host.DesktopWidth, desktopHeight: host.DesktopHeight, desktopScale: host.DesktopScale}
 	if host.isWSL() {
@@ -214,10 +235,10 @@ func reusePolicyFor(host Host) reuseHostPolicy {
 // for the erase character, so a console whose line editor erases on BS alone
 // needs the choice made per host. An SSH host has the choice too, for a server
 // whose terminals erase with Ctrl+H; a mosh terminal runs on mosh-server, not on
-// the SSH pty, so it has none.
+// the SSH pty, so it has none; the same holds for Eternal Terminal.
 func hostAsksBackspace(protocol hostProtocol, terminal hostTerminal) bool {
 	if protocol == protocolSSH {
-		return terminal != terminalMosh
+		return terminal == terminalSSH
 	}
 	return protocol == protocolSerial || protocol == protocolTelnet
 }
@@ -256,6 +277,12 @@ func (host *Host) finish() {
 		host.CatalogID = catalogIDFor(*host)
 	}
 	host.target = hostTarget(*host)
+	if host.Notes == "" {
+		host.notesTipSource, host.notesTip = "", ""
+		return
+	}
+	host.notesTipSource = host.Notes
+	host.notesTip = truncateHostNotesTooltip(normalizeHostNotes(host.Notes))
 }
 
 // Session is one terminal tab. Transport and terminal state stay separate from
@@ -338,9 +365,26 @@ type Session struct {
 	shared        bool // conn is a tab on another tab's connection
 	// An interactive remote command for this tab only; it is not persisted as a host setting.
 	containerCommand string
+	// containerSudo starts containerCommand under sudo, with containerSudoPassword
+	// as the answer, when the tools' sudo switch authorized it. Both last only
+	// until the shell starts.
+	containerSudo         bool
+	containerSudoPassword string
 	// avoidShare makes the next connection a fresh one: the server refused one
 	// more channel on the shared connection.
 	avoidShare bool
+	// sharedFrom is the tab whose connection this one borrows. Where the server
+	// refuses the borrowed shell, the tab connects on its own and asks that tab
+	// for the password it was let in with, so the same account is not typed twice.
+	sharedFrom uint32
+	// typedPassword is the account password this tab's connection was answered
+	// with, kept in memory for as long as the connection stands: typedPending*
+	// is the answer still waiting for the server's acceptance. inheritedPassword
+	// is what a tab borrowed from the tab it shared with; it answers one
+	// question and is dropped.
+	typedPasswordName, typedPassword         string
+	typedPendingName, typedPendingValue      string
+	inheritedPasswordName, inheritedPassword string
 	// fileConnectionSeparate says the server refused a session channel on this
 	// terminal's transport, so the file panel opens its own connection instead
 	// of asking it again. A new terminal connection forgets it.
@@ -354,10 +398,12 @@ type Session struct {
 	// filledSecret is the saved secret the last question was answered with, to be
 	// forgotten if the server refuses it. pendingSecret* is what the user asked
 	// to save, kept until the server accepts it.
-	filledSecret       string
-	pendingSecretName  string
-	pendingSecretValue string
-	term               *terminal
+	filledSecret            string
+	pendingSecretName       string
+	pendingSecretValue      string
+	pendingCredentialHostID uint32
+	pendingCredentialID     string
+	term                    *terminal
 	// loginExpect is this shell's progress through the host's Expect/Send rules.
 	// It starts with the shell and is dropped with it, so a reconnect runs the
 	// rules again against the new shell.

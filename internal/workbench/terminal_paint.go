@@ -119,11 +119,21 @@ func (state *State) activeTerminalTools(session *Session, toolList *[maxBarTools
 	}
 	tools = append(tools, barTool{id: hitTerminalRecord, icon: recordIcon, hint: recordHint, disabled: session.term.shell == nil, style: recordStyle})
 	tools = append(tools, barTool{id: hitTerminalSaveOutput, icon: iconSave, hint: state.messages.Tools.MenuSaveOutput, style: iconButtonQuiet})
+	tools = append(tools, barTool{
+		id:       hitTerminalEncoding,
+		icon:     iconGlobe,
+		hint:     state.encodingToolHint(session),
+		disabled: !state.sessionSupportsEncoding(session),
+		style:    iconButtonQuiet,
+	})
 	if hint, style, offered := state.remoteStatsToggle(session); offered {
 		tools = append(tools, barTool{id: hitRemoteStats, icon: iconGauge, hint: hint, style: style})
 	}
 	tools = append(tools, barTool{id: hitProcessToolsOpen, icon: iconProcess, hint: state.messages.Tools.RemoteMenu, disabled: !state.remoteToolsOffered(session), style: iconButtonQuiet})
 	if tool, ok := state.serverLogsRailTool(session, true); ok {
+		tools = append(tools, tool)
+	}
+	if tool, ok := state.muxRailTool(session); ok {
 		tools = append(tools, tool)
 	}
 	inSplit := state.paneInSplit(session.ID)
@@ -550,8 +560,11 @@ func (state *State) paintGridBody(canvas *gfx.Canvas, session *Session, geometry
 		entry := t.cache.rowWithLogical(line, cols, column, coveredOn(covered, row == cursor.Y), pal, inactive, t.presentedLogicalLine(row))
 		y := geometry.top + float32(row)*cellHeight
 		for _, span := range entry.spans {
-			from := snap(geometry.left + float32(span.from)*cellWidth)
-			to := snap(geometry.left + float32(span.to)*cellWidth)
+			// Viva snaps each rectangle to the device pixel grid (Fill), the
+			// same edge the cell glyphs and runs are placed on. Rounding to a
+			// half point here first makes the two disagree at fractional scales.
+			from := geometry.left + float32(span.from)*cellWidth
+			to := geometry.left + float32(span.to)*cellWidth
 			canvas.Fill(gfx.Rect{X: from, Y: y, Width: to - from, Height: cellHeight}, span.color)
 		}
 		if finding {
@@ -574,10 +587,8 @@ func (state *State) paintGridBody(canvas *gfx.Canvas, session *Session, geometry
 		}
 		entry := t.cache.rowWithLogical(t.presentedRow(row), cols, column, coveredOn(covered, row == cursor.Y), pal, inactive, t.presentedLogicalLine(row))
 		y := geometry.top + float32(row)*cellHeight
-		if from, to, selected := t.selection.span(t.screen.LineNumber(row), t.presentedRow(row), cols); selected {
-			left := snap(geometry.left + float32(from)*cellWidth)
-			right := snap(geometry.left + float32(to)*cellWidth)
-			canvas.Fill(gfx.Rect{X: left, Y: y, Width: right - left, Height: cellHeight}, withAlpha(pal.termFG, 0.25))
+		if selected := t.selectedRowBounds(geometry, row, cols, cellWidth, cellHeight); selected.Width > 0 {
+			canvas.Fill(selected, withAlpha(pal.termFG, 0.25))
 		}
 		if gutterShown && row <= cursor.Y {
 			// Rows below the cursor have not been written yet.
@@ -679,6 +690,7 @@ func (state *State) paintGridBody(canvas *gfx.Canvas, session *Session, geometry
 	if declareHit {
 		canvas.HitWithOptions(id, geometry.area, t.accessibleName(state.messages.LabelTerminalFmt, session.Address), gfx.HitOptions{
 			Role: gfx.RoleTerminal, Cursor: t.pointerCursor(), Autofocus: session.ID == state.activeSessionID,
+			TextSelection: t.accessibleSelection(geometry, cellWidth, cellHeight, sensitive),
 		})
 	}
 	if hintShown {

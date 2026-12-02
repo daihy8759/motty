@@ -356,9 +356,21 @@ func (state *State) declareHostGrid(c ui.C, bounds gfx.Rect) {
 		viewport = geometry.Viewport
 	}
 	paint := state.ensureHostGridPaint()
+	if state.hostGridHandlers.Pointer == nil {
+		state.hostGridHandlers.Pointer = state.hostGridPointer
+	}
 	ui.Control(c, state.messages.NavHosts, &state.hostGridHandlers).
 		Absolute().Left(viewport.X).Top(viewport.Y).Width(viewport.Width).Height(viewport.Height).Clip().
 		Draw(paint.draw)
+}
+
+func (state *State) hostGridPointer(event gfx.PointerEvent) gfx.EventResult {
+	if event.Kind != gfx.PointerDown || event.Button != gfx.PointerButtonSecondary ||
+		state.activeSection != sectionHosts || state.modal != modalNone || state.hostSort.enabled {
+		return gfx.EventResult{}
+	}
+	state.openHostBlankMenu(gfx.Point{X: event.X, Y: event.Y})
+	return gfx.EventResult{Handled: true, Repaint: true}
 }
 
 // drawHostGrid paints the card grid's control: only the cards and group headers
@@ -550,11 +562,13 @@ func (state *State) paintHostCard(canvas *gfx.Canvas, card gfx.Rect, host Host) 
 	canvas.RoundedBorder(card, radius.surface, edgeWidth, edge, background)
 	paintHostColorMark(canvas, card, host.Color)
 	if !state.hostSort.enabled {
-		canvas.HitWithOptions(id, card, state.hostPrivacySemanticLabel(host), gfx.HitOptions{Role: gfx.RoleButton, Selected: selected})
+		canvas.HitWithOptions(id, card, state.hostPrivacySemanticLabel(host), gfx.HitOptions{
+			Role: gfx.RoleButton, Selected: selected, Hint: state.hostNotesTooltip(host),
+		})
 		state.hostRowEvents(canvas, id, host)
 	}
 	if canvas.FocusVisible() == id {
-		canvas.RoundedBorder(card, radius.surface, 1.5, pal.accent, gfx.Color{})
+		canvas.RoundedBorder(card, radius.surface, 1.5, pal.focus, gfx.Color{})
 	}
 
 	// The avatar and the two lines of text share the card's vertical center with

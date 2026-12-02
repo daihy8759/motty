@@ -17,11 +17,14 @@ type ToolsMessages struct {
 	SchemeQuickPicks        string
 	SchemeMoreFmt           string
 	SchemeAll               string
-	SchemeCountFmt          string
-	SchemeBuiltin           string
-	SchemeCommunity         string
-	SchemeMine              string
-	SchemeResultsFmt        string
+	// SchemeSearchInFmt is the drawer's search placeholder: the search and how
+	// many schemes it searches, so the count needs no line of its own. The
+	// field's accessible name stays SchemeSearchPlaceholder.
+	SchemeSearchInFmt string
+	SchemeBuiltin     string
+	SchemeCommunity   string
+	SchemeMine        string
+	SchemeResultsFmt  string
 
 	// Keyword highlighting.
 	HighlightGroup               string
@@ -167,6 +170,9 @@ type ToolsMessages struct {
 	SnippetErrorCommand       string
 	SnippetErrorTooLong       string
 	SnippetErrorTooMany       string
+	// SnippetDroppedFmt says how many snippets a restore could not keep
+	// because the list was already at its cap, and how many a workspace keeps.
+	SnippetDroppedFmt         string
 	SnippetSave               string
 	SnippetPaletteFmt         string
 	StatusSnippetSentFmt      string
@@ -258,9 +264,6 @@ type ToolsMessages struct {
 	PaddingNormal              string
 	PaddingRoomy               string
 	LineHeightRow              string
-	LineHeightCompact          string
-	LineHeightNormal           string
-	LineHeightRoomy            string
 	GutterRow                  string
 	GutterOff                  string
 	GutterNumbers              string
@@ -492,6 +495,17 @@ type ToolsMessages struct {
 	MoshUDPUnreachable     string
 	MoshWaiting            string
 	MoshBootstrapFailedFmt string
+	// Eternal Terminal hosts: an SSH host whose terminal runs over etserver.
+	ProtocolET             string
+	ETHint                 string
+	FieldETPort            string
+	ErrETPort              string
+	ErrETForwarding        string
+	ErrETInteractive       string
+	ETServerMissing        string
+	ETBootstrapFailedFmt   string
+	ETUnreachableFmt       string
+	ETJumpUnsupported      string
 	FieldDevice            string
 	FieldDevicePlaceholder string
 	FieldLine              string
@@ -534,50 +548,49 @@ type ToolsMessages struct {
 	TransferToFolderFmt           string
 
 	// The file panel.
-	CatFiles                      string
-	FilesPanelAutoOpen            string
-	FilesDirectoryTree            string
-	FilesPreviewLimit             string
-	FilesPreviewLimitDescription  string
-	FilesWindowOrder              string
-	FilesWindowOrderDescription   string
-	FilesWindowLocalLeft          string
-	FilesWindowRemoteLeft         string
-	FilesOpenMode                 string
-	FilesOpenModeDescription      string
-	FilesOpenWindow               string
-	FilesOpenTab                  string
-	FilesMoveLeft, FilesMoveRight string
-	FilesParallel                 string
-	FilesPathInput                string
-	FilesPathStyle                string
-	FilesPathDescription          string
-	FilesPathBreadcrumbs          string
-	FilesPathLabel                string
-	FilesPathPlaceholder          string
-	FilesPathRequired             string
-	FilesPathErrorTitle           string
-	FilesPathNotFoundFmt          string
-	FilesPathFailedFmt            string
-	FilesFilterLabel              string
-	FilesFilterPlaceholder        string
-	FilesFilterClear              string
-	FilesFilterCountFmt           string
-	FilesBack                     string
-	FilesForward                  string
-	FilesRecent                   string
-	FilesLoadedIncompleteFmt      string
-	FilesLoadedFilterOnly         string
-	FilesLoadedLimitFmt           string
-	FilesLoadedSkippedFmt         string
-	FilesLoadedReadErrorFmt       string
-	FilesLoadedEmpty              string
-	FilesLoadedNoneVisible        string
-	FilesLoadedNoMatches          string
-	FilesLoadedMatchesHidden      string
-	FilesMore                     string
-	FilesShowHidden               string
-	FilesHideHidden               string
+	CatFiles                                       string
+	FilesPanelAutoOpen                             string
+	FilesDirectoryTree                             string
+	FilesPreviewLimit                              string
+	FilesPreviewLimitDescription                   string
+	FilesWindowOrder                               string
+	FilesWindowOrderDescription                    string
+	FilesWindowLocalLeft                           string
+	FilesWindowRemoteLeft                          string
+	FilesOpenMode                                  string
+	FilesOpenModeDescription                       string
+	FilesOpenWindow                                string
+	FilesOpenTab                                   string
+	PanelMoveLeft, PanelMoveRight, PanelMoveBottom string
+	FilesParallel                                  string
+	FilesPathInput                                 string
+	FilesPathStyle                                 string
+	FilesPathDescription                           string
+	FilesPathBreadcrumbs                           string
+	FilesPathLabel                                 string
+	FilesPathPlaceholder                           string
+	FilesPathRequired                              string
+	FilesPathErrorTitle                            string
+	FilesPathNotFoundFmt                           string
+	FilesPathFailedFmt                             string
+	FilesFilterLabel                               string
+	FilesFilterPlaceholder                         string
+	FilesFilterClear                               string
+	FilesFilterCountFmt                            string
+	FilesBack                                      string
+	FilesForward                                   string
+	FilesRecent                                    string
+	FilesLoadedIncompleteFmt                       string
+	FilesLoadedFilterOnly                          string
+	FilesLoadedLimitFmt                            string
+	FilesLoadedSkippedFmt                          string
+	FilesLoadedReadErrorFmt                        string
+	FilesLoadedEmpty                               string
+	FilesLoadedNoneVisible                         string
+	FilesLoadedNoMatches                           string
+	FilesLoadedMatchesHidden                       string
+	FilesMore                                      string
+	FilesShowHidden                                string
 	// Searching the folders below the current one by name.
 	FilesSearchSubfolders           string
 	FilesSearchPlaceholder          string
@@ -590,6 +603,7 @@ type ToolsMessages struct {
 	FilesSearchUnavailableFmt       string // the error
 	FilesSearchSearching            string
 	FilesSearchNoMatches            string
+	FilesRevealMissingFmt           string
 	FilesKeepTimes                  string
 	FilesKeepTimesDescription       string
 	FilesFollow                     string
@@ -647,6 +661,9 @@ type ToolsMessages struct {
 	Extract                         string
 	ExtractTitle                    string
 	ExtractDescriptionFmt           string
+	ExtractCurrentDescriptionFmt    string
+	ExtractCurrentZipDescriptionFmt string
+	ExtractDirect                   string
 	ExtractFolder                   string
 	ExtractConfirm                  string
 	ExtractErrorFolder              string
@@ -701,6 +718,9 @@ type ToolsMessages struct {
 	DesktopFilesNotReady            string
 	DesktopFilesNothing             string
 	DesktopFilesTooManyFmt          string // limit
+	DesktopFilesPendingFmt          string // count, size
+	DesktopFilesPendingUnknownFmt   string // count
+	DesktopFilesReceive             string
 	DesktopFilesPathTooLongFmt      string // path
 	DesktopFilesFailedFmt           string // error
 	DesktopFilesReceivedFmt         string // count, size
@@ -791,6 +811,7 @@ type ToolsMessages struct {
 	GoToLinkTarget                  string
 	ActionExtractFmt                string
 	ActionCopyFmt                   string
+	ActionDownloadFmt               string
 	DiagnosticsRow                  string
 	DiagnosticsDescription          string
 	DiagnosticsExport               string
@@ -930,16 +951,22 @@ type ToolsMessages struct {
 	GiteeErrTooLarge                string
 	SyncConfigureGitea              string
 	SyncConfigureGitLab             string
+	SyncConfigureCNB                string
 	GiteaDialogTitle                string
 	GiteaDialogDescription          string
 	GitLabDialogTitle               string
 	GitLabDialogDescription         string
+	CNBDialogTitle                  string
+	CNBDialogDescription            string
 	RepofileServer                  string
 	RepofileRepository              string
 	RepofileFile                    string
 	RepofileErrFields               string
 	RepofileErrRepository           string
 	MenuSaveOutput                  string
+	MenuEncoding                    string
+	EncodingTipFmt                  string
+	StatusEncodingFmt               string
 	MenuSearchSelection             string
 	OutputSaveTitle                 string
 	OutputSavedFmt                  string
@@ -973,6 +1000,7 @@ type ToolsMessages struct {
 	RemoteReniceDoneFmt             string
 	RemoteColSize                   string
 	RemoteColCreated                string
+	RemoteColSubnet                 string
 	RemoteColDriver                 string
 	RemoteColScope                  string
 	RemoteEmptyImages               string
@@ -1085,6 +1113,11 @@ type ToolsMessages struct {
 	RemoteImageField                  string
 	RemoteImagePlaceholder            string
 	RemoteBadImage                    string
+	RemoteExport                      string
+	RemoteExportTitle                 string
+	RemoteExportDescription           string
+	RemoteExportPathField             string
+	RemoteBadExportPath               string
 	RemoteCreate                      string
 	RemoteCreateVolumeTitle           string
 	RemoteCreateVolumeDescription     string
@@ -1218,6 +1251,8 @@ type ToolsMessages struct {
 	LoginCommandPlaceholder           string
 	ErrLoginCommand                   string
 	LoginCommandPolicyField           string
+	LoginPasswordField                string
+	LoginPasswordPlaceholder          string
 	LoginCommandStopOnError           string
 	LoginCommandContinueOnError       string
 	LoginCommandStepSuccessFmt        string
@@ -1276,8 +1311,8 @@ type ToolsMessages struct {
 	FilesDownloadAskSaved                string
 	FilesDownloadDirectoryUnavailableFmt string
 
-	FilesTransferAutoOpen                           string
-	FilesClearUploads, FilesClearUploadsDescription string
+	FilesTransferAutoOpen                               string
+	FilesClearCompleted, FilesClearCompletedDescription string
 
 	FilesPanelGroup  string
 	FilesWindowGroup string
