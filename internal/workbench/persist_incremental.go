@@ -298,7 +298,7 @@ func sameSavedHost(left, right savedHost) bool {
 		sameSavedLoginExpect(left.LoginExpect, right.LoginExpect) &&
 		left.Protocol == right.Protocol && left.Encoding == right.Encoding &&
 		left.WSLDirectory == right.WSLDirectory && left.WSLNoGUI == right.WSLNoGUI &&
-		left.Terminal == right.Terminal &&
+		left.Terminal == right.Terminal && left.ETPort == right.ETPort &&
 		left.Line == right.Line && left.Flow == right.Flow && left.Backspace == right.Backspace &&
 		sameSavedProxy(left.Proxy, right.Proxy) &&
 		left.ProxyProfile == right.ProxyProfile && left.ProxyBypass == right.ProxyBypass &&
@@ -316,6 +316,7 @@ func sameSavedHost(left, right savedHost) bool {
 		left.ViaSSH == right.ViaSSH && left.Clipboard == right.Clipboard && left.Console == right.Console &&
 		left.NoAudio == right.NoAudio && left.Microphone == right.Microphone && left.AllMonitors == right.AllMonitors &&
 		left.StandardSecurity == right.StandardSecurity && left.TLSOnly == right.TLSOnly && left.LegacyTLS == right.LegacyTLS &&
+		left.RawNTLM == right.RawNTLM && left.NoH264 == right.NoH264 &&
 		left.Chromeless == right.Chromeless &&
 		left.ColorDepth == right.ColorDepth && left.DesktopEncoding == right.DesktopEncoding &&
 		left.DesktopWidth == right.DesktopWidth && left.DesktopHeight == right.DesktopHeight &&
