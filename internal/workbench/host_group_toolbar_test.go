@@ -84,7 +84,7 @@ func TestHostGroupToolbarSearchAndAvailability(t *testing.T) {
 	}
 }
 
-func TestHostGroupToolbarSelectionKeepsFiltersAndAddsOnlyOneRow(t *testing.T) {
+func TestHostGroupToolbarSelectionReplacesFiltersWithoutMovingTheList(t *testing.T) {
 	for _, mode := range []hostViewMode{hostViewList, hostViewGrid} {
 		t.Run(fmt.Sprint(mode), func(t *testing.T) {
 			state := newTestState(t, testOptions(t))
@@ -99,20 +99,19 @@ func TestHostGroupToolbarSelectionKeepsFiltersAndAddsOnlyOneRow(t *testing.T) {
 					state.Click(hitHostCheckList.At(int(second)))
 				}
 				canvas, texts := paintAt(state, size)
-				filter, ok := hitByID(canvas, hitHostFilterAll)
-				if !ok {
-					t.Fatal("checking hosts removed the group filters")
+				if _, ok := hitByID(canvas, hitHostFilterAll); ok {
+					t.Fatal("batch actions left the group filters in place")
 				}
 				if !contains(texts, state.hostSelectionText) {
 					t.Fatal("selection count is absent")
 				}
-				if state.chrome.hostList.Y <= listTop {
-					t.Fatal("selection toolbar did not reserve its own row")
+				if state.chrome.hostList.Y != listTop {
+					t.Fatal("checking hosts moved the list")
 				}
 				for _, id := range []gfx.ID{hitExportHosts, hitEditHost, hitCopyHost, hitMoveHostGroup, hitDashboardAddHosts, hitDeleteHost} {
 					hit, ok := hitByID(canvas, id)
-					if !ok || hit.Bounds.Y < filter.Bounds.Y+filter.Bounds.Height || hit.Bounds.Y+hit.Bounds.Height > state.chrome.hostList.Y {
-						t.Fatalf("batch action %s overlaps filters or host list: %+v", tree.Text(id), hit)
+					if !ok || hit.Bounds.Y+hit.Bounds.Height > state.chrome.hostList.Y {
+						t.Fatalf("batch action %s is missing from the header or overlaps the host list: %+v", tree.Text(id), hit)
 					}
 					if (id == hitEditHost || id == hitCopyHost) && hit.Disabled != (count > 1) {
 						t.Fatal("single-host action enablement regressed")
@@ -136,6 +135,9 @@ func TestHostGroupToolbarSelectionKeepsFiltersAndAddsOnlyOneRow(t *testing.T) {
 			}
 			if _, ok := hitByID(canvas, hitDeleteHost); ok {
 				t.Fatal("empty selection still shows batch actions")
+			}
+			if _, ok := hitByID(canvas, hitHostFilterAll); !ok {
+				t.Fatal("clearing checks did not restore the group filters")
 			}
 		})
 	}

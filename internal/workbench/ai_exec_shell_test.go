@@ -232,6 +232,33 @@ func TestAssistantExecWaitsForACleanPromptBeforeTyping(t *testing.T) {
 	}
 }
 
+func TestAssistantExecLeavesItsPromptReadyAfterTheWrapper(t *testing.T) {
+	state, _ := assistantTestSession(t, &scriptedModel{turn: func(int, llm.Request) []llm.Event { return textTurn("ok") }})
+	term := state.sessions[0].term
+	term.integrated = true
+	term.commandReporting = false
+	term.folderIntegrationSeen = true
+	term.promptStarted = true
+	term.promptReady = true
+
+	exec, err := state.beginExec(tools.TerminalExecArgs{Command: "hostname"})
+	if err != nil || exec == nil || !exec.sent {
+		t.Fatalf("beginExec = %v, %v; want a sent command", exec, err)
+	}
+	token := term.folderToken
+	term.screen.Write([]byte("\x1b]133;C;motty=" + token + "\x07" +
+		"\x1b]133;D;0;motty=" + token + "\x07" +
+		"\x1b]133;A;motty=" + token + "\x07$ \x1b]133;B;motty=" + token + "\x07"))
+
+	if term.submittedLines != 0 {
+		t.Fatalf("the one wrapper left %d submitted lines pending", term.submittedLines)
+	}
+	if !term.promptReady || !term.promptIdle() {
+		t.Fatalf("the returned prompt is not ready: started=%v ready=%v reporting=%v inputLine=%v",
+			term.promptStarted, term.promptReady, term.commandReporting, term.inputLine)
+	}
+}
+
 func TestAssistantExecWaitsForAnIntegratedShellToDrawItsPrompt(t *testing.T) {
 	state, shell := assistantTestSession(t, &scriptedModel{turn: func(int, llm.Request) []llm.Event { return textTurn("ok") }})
 	term := state.sessions[0].term

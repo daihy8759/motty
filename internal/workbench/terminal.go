@@ -998,14 +998,18 @@ func (t *terminal) sendAssistant(p []byte) bool {
 	accepted := t.writeShellInput(p)
 	t.inputSent = t.inputSent || accepted
 	if accepted {
-		submitted := t.submittedLines
-		t.noteShellInput(p)
-		// The capture wrapper is one compound shell command even though it
-		// contains the newline that ends the user's command and the final
-		// newline that submits it. The shell reports one command start for it.
-		t.submittedLines = submitted + 1
+		t.noteAssistantInput(p)
 	}
 	return accepted
+}
+
+func (t *terminal) noteAssistantInput(p []byte) {
+	submitted := t.submittedLines
+	t.noteShellInput(p)
+	// The capture wrapper is one compound shell command even though it
+	// contains the newline that ends the user's command and the final
+	// newline that submits it. The shell reports one command start for it.
+	t.submittedLines = submitted + 1
 }
 
 // sendSecret writes an autofill answer to the shell. It is not typed input, so

@@ -73,10 +73,18 @@ func TestHostGroupToolbarNativeOverflowAndKeyboard(t *testing.T) {
 	if len(state.hostSelections) != 2 {
 		t.Fatal("fixture did not check two hosts")
 	}
+	if _, ok := hitByIDSnapshot(view.Snapshot().Hits, hitHostFilterMore); ok {
+		t.Fatal("batch actions left the overflow filter in place")
+	}
 	if dir := os.Getenv("MOTTY_GROUP_TOOLBAR_SCREENSHOTS"); dir != "" {
 		must(view.Rest())
 		must(os.MkdirAll(dir, 0700))
 		must(view.Screenshot(filepath.Join(dir, "433-compact-overflow-selected.png")))
+	}
+	click(hitHostCheckList.At(int(state.hosts[0].ID)))
+	click(hitHostCheckList.At(int(state.hosts[1].ID)))
+	if len(state.hostSelections) != 0 {
+		t.Fatal("clearing checks left hosts selected")
 	}
 	click(hitHostFilterMore)
 	must(view.Keys("End"))
