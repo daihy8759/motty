@@ -268,19 +268,6 @@ func (catalog *hostCatalog) secretOwner(target Host, endpoint sshconn.Endpoint, 
 	return catalogIDFor(Host{Protocol: protocolSSH, Address: endpoint.Host, User: endpoint.User, Port: endpoint.Port})
 }
 
-// hostByCatalogID is the host with that stable catalog id, if it still exists.
-func (catalog *hostCatalog) hostByCatalogID(id string) (Host, bool) {
-	if id == "" {
-		return Host{}, false
-	}
-	for _, host := range catalog.hosts {
-		if host.CatalogID == id {
-			return host, true
-		}
-	}
-	return Host{}, false
-}
-
 // savedEnd resolves one end of a saved proxy: the stable catalog id when the
 // file has one, and only otherwise the old endpoint trio. An id that no host
 // holds is a missing host, never a cue to bind a same-endpoint namesake.
