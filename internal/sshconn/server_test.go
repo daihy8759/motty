@@ -51,6 +51,7 @@ type testServer struct {
 	// menu it starts itself may when the request is not one it implements.
 	envFatal  bool
 	refuseEnv bool
+	rejectEnv string // optional name declined by the test server
 	// execFatal ends the connection on an exec request, the way a gateway that
 	// permits only an interactive login does.
 	execFatal bool
@@ -653,6 +654,10 @@ func serveSession(server *testServer, conn ssh.Conn, channel ssh.Channel, reques
 			}
 			var payload struct{ Name, Value string }
 			ssh.Unmarshal(request.Payload, &payload)
+			if server.rejectEnv != "" && payload.Name == server.rejectEnv {
+				request.Reply(false, nil)
+				continue
+			}
 			shell.mu.Lock()
 			shell.env[payload.Name] = payload.Value
 			shell.mu.Unlock()

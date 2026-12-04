@@ -200,6 +200,8 @@ type DragPreview interface {
 type Options struct {
 	// TerminalTransparency enables per-pixel desktop compositing for the main window.
 	TerminalTransparency bool
+	// D3D11Renderer reports whether the host uses Viva's Windows renderer.
+	D3D11Renderer bool
 	// DevelopmentSource offers a one-way import into an unused development
 	// profile. Nil disables discovery, including for explicit test profiles.
 	DevelopmentSource *DevelopmentSource
@@ -641,6 +643,7 @@ const (
 	modalSnippetGroupDelete
 	modalSnippetVariables
 	modalImportSessions
+	modalImportAgent
 	modalFontPicker
 	modalOutboundProxy
 	modalForm
@@ -982,6 +985,7 @@ func (state *State) finishStartingConnection(session *Session, automatic bool) {
 	session.stage, session.since, session.finished = stageConnect, state.now(), 0
 	session.showLog, session.serverVersion, session.method = false, "", ""
 	session.err, session.shellFailed, session.keptAfterShell = nil, false, false
+	session.agentErr = nil
 	session.hostKey = sshconn.HostKeyInfo{}
 	if automatic {
 		state.recordConnectionEvent(session, connectionEventReconnectStarted, "")
@@ -1193,7 +1197,7 @@ func (state *State) apply(session *Session, status sshconn.Status) {
 	}
 
 	if status.Err != nil && !session.disconnected {
-		session.err = status.Err
+		session.err, session.agentErr = status.Err, status.AgentErr
 		if errors.Is(status.Err, sshconn.ErrHostKeyChanged) && status.EndpointRole != sshconn.EndpointProxyJump {
 			session.stage = stageHostKey // refused while the key was being checked
 		}
@@ -1528,6 +1532,13 @@ func (state *State) tellFailure(session *Session, status sshconn.Status) {
 	case errors.Is(status.Err, sshconn.ErrTooManyAuthAttempts):
 		t.say(sgrFail, m.ConnTooManyAuthAttempts)
 	case errors.Is(status.Err, sshconn.ErrAuthFailed):
+		if status.AgentErr != nil {
+			// The login offered the server nothing it could accept because
+			// the agent never supplied a key: saying the server refused the
+			// credentials would blame it for a key it never saw.
+			t.say(sgrFail, m.ConnAgentNoKey)
+			break
+		}
 		t.say(sgrFail, m.ConnAuthFailed)
 	default:
 		t.say(sgrFail, fmt.Sprintf(m.ConnFailedFmt, status.Err))

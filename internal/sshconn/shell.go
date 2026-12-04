@@ -35,6 +35,8 @@ type ShellConfig struct {
 	// window size's own pixel fields. Zero means the terminal has not measured
 	// its font: the server is then told no pixel size rather than a guess.
 	PixelWidth, PixelHeight int
+	// SetEnv holds the literal environment assignments requested for this host.
+	SetEnv map[string]string
 	// Term is the TERM value. Empty means xterm-256color.
 	Term string
 	// Command starts in this PTY instead of the remote login shell when nonempty.
@@ -169,7 +171,8 @@ func (conn *Conn) OpenShell(config ShellConfig) (*Shell, error) {
 	// implementation is asked by default. Servers usually accept LANG; without a UTF-8
 	// locale the shell would mangle multibyte input, which the charset handling
 	// then reports, but staying connected comes first. A refusal is harmless.
-	if !config.SkipUTF8Locale &&
+	_, localeConfigured := config.SetEnv["LANG"]
+	if !localeConfigured && !config.SkipUTF8Locale &&
 		(conn.config.SendLocale || !conn.config.interactiveOnly() && standardImplementation(conn.Status().ServerVersion)) {
 		err := conn.optionalShellRequest(func() error { return session.Setenv("LANG", utf8Locale()) })
 		if transportGone(err) {
@@ -185,11 +188,25 @@ func (conn *Conn) OpenShell(config ShellConfig) (*Shell, error) {
 	// through the terminal, such as a multiplexer forwarding a notification,
 	// has to tell one terminal from another.
 	if !conn.config.interactiveOnly() && standardImplementation(conn.Status().ServerVersion) {
-		_ = session.Setenv("COLORTERM", "truecolor")
-		_ = session.Setenv("TERM_PROGRAM", buildinfo.TerminalProgram)
-		_ = session.Setenv("TERM_PROGRAM_VERSION", buildinfo.Version)
+		setDefault := func(name, value string) {
+			if _, configured := config.SetEnv[name]; !configured {
+				_ = session.Setenv(name, value)
+			}
+		}
+		setDefault("COLORTERM", "truecolor")
+		setDefault("TERM_PROGRAM", buildinfo.TerminalProgram)
+		setDefault("TERM_PROGRAM_VERSION", buildinfo.Version)
 	}
-	term := config.Term
+	// Explicit assignments also apply to gateways. A server may decline an
+	// individual name through AcceptEnv and still offer a usable shell.
+	for name, value := range config.SetEnv {
+		_ = session.Setenv(name, value)
+	}
+	// OpenSSH sets TERM from the PTY request, even when it accepts an env request.
+	term := config.SetEnv["TERM"]
+	if term == "" {
+		term = config.Term
+	}
 	if term == "" {
 		term = "xterm-256color"
 	}

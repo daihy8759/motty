@@ -1,83 +1,53 @@
 package cli
 
 import (
-	"bufio"
-	"context"
+	"bytes"
 	"encoding/json"
-	"fmt"
+	"motty/internal/ai/llm"
+	"motty/internal/ai/store"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
-	"time"
 )
 
-func TestCodexModelHelper(t *testing.T) {
-	mode := os.Getenv("MOTTY_MODEL_TEST")
-	if mode == "" {
-		return
+func TestCodexModelCatalog(t *testing.T) {
+	responses := strings.NewReader(`{"id":1,"result":{}}
+{"method":"notice"}
+{"id":2,"result":{"data":[{"id":"alias","model":"gpt-new","displayName":"GPT New"},{"model":"hidden","hidden":true}],"nextCursor":"next"}}
+{"id":3,"result":{"data":[{"model":"gpt-new"},{"model":"gpt-other"}],"nextCursor":null}}`)
+	var requests bytes.Buffer
+	got, err := readCodexModels(&requests, responses)
+	want := []llm.ModelInfo{{ID: "gpt-new", DisplayName: "GPT New"}, {ID: "gpt-other"}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("catalog = %+v, %v; want %+v", got, err, want)
 	}
-	scanner := bufio.NewScanner(os.Stdin)
-	for scanner.Scan() {
-		var req struct {
-			ID     int    `json:"id"`
+	decoder := json.NewDecoder(&requests)
+	for index, method := range []string{"initialize", "initialized", "model/list", "model/list"} {
+		var request struct {
 			Method string `json:"method"`
 			Params struct {
-				Cursor string `json:"cursor"`
+				Cursor        string `json:"cursor"`
+				IncludeHidden bool   `json:"includeHidden"`
 			} `json:"params"`
 		}
-		if json.Unmarshal(scanner.Bytes(), &req) != nil {
-			os.Exit(1)
+		if err := decoder.Decode(&request); err != nil || request.Method != method {
+			t.Fatalf("request %d = %+v, %v; want %s", index, request, err, method)
 		}
-		switch req.Method {
-		case "initialize":
-			fmt.Println(`{"method":"notification","params":{}}`)
-			fmt.Printf(`{"id":%d,"result":{}}`+"\n", req.ID)
-		case "model/list":
-			switch mode {
-			case "wait":
-				time.Sleep(time.Minute)
-			case "error":
-				fmt.Printf(`{"id":%d,"error":{"message":"PRIVATE_TOKEN"}}`+"\n", req.ID)
-			case "cycle":
-				fmt.Printf(`{"id":%d,"result":{"data":[],"nextCursor":"same"}}`+"\n", req.ID)
-			default:
-				if req.Params.Cursor == "" {
-					fmt.Printf(`{"id":%d,"result":{"data":[{"id":"display","model":"alpha"},{"model":"default"}],"nextCursor":"next"}}`+"\n", req.ID)
-				} else {
-					fmt.Printf(`{"id":%d,"result":{"data":[{"model":"beta"},{"model":"alpha"}],"nextCursor":null}}`+"\n", req.ID)
-				}
-			}
-		}
-	}
-	os.Exit(0)
-}
-
-func modelHelper(t *testing.T, mode string) command {
-	t.Helper()
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return command{program: exe, args: []string{"-test.run=^TestCodexModelHelper$"}, env: []string{"MOTTY_MODEL_TEST=" + mode}}
-}
-
-func TestCodexModelExchangePaginationAndErrors(t *testing.T) {
-	names, err := codexModelExchange(t.Context(), modelHelper(t, "success"))
-	if err != nil || !reflect.DeepEqual(names, []string{"default", "alpha", "beta"}) {
-		t.Fatalf("models: %v, error: %v", names, err)
-	}
-	for _, mode := range []string{"error", "cycle"} {
-		if _, err := codexModelExchange(t.Context(), modelHelper(t, mode)); err == nil || err.Error() == "PRIVATE_TOKEN" {
-			t.Fatalf("%s: %v", mode, err)
+		if request.Params.IncludeHidden || (index == 3 && request.Params.Cursor != "next") {
+			t.Fatalf("unexpected catalog parameters: %+v", request.Params)
 		}
 	}
 }
 
-func TestCodexModelExchangeCancellation(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
-	defer cancel()
-	start := time.Now()
-	if _, err := codexModelExchange(ctx, modelHelper(t, "wait")); err != context.DeadlineExceeded || time.Since(start) > 4*time.Second {
-		t.Fatalf("cancellation: %v after %v", err, time.Since(start))
+func TestInstalledCodexModelCatalog(t *testing.T) {
+	if os.Getenv("MOTTY_TEST_INSTALLED_CLI") != "1" {
+		t.Skip("opt-in installed CLI compatibility test")
 	}
+	provider := New(store.KindCodexCLI, "")
+	models, err := provider.Models(t.Context())
+	if err != nil || len(models) < 2 || models[0].ID != "default" || models[1].DisplayName == "" {
+		t.Fatalf("expected the CLI default and a named model, got %d entries: %v", len(models), err)
+	}
+	t.Logf("Codex returned %d selectable models", len(models)-1)
 }

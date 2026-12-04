@@ -236,6 +236,16 @@ func appendEntityEntries(entries []configstore.Entry, base *configBase, defaults
 			return appendHostEntries(entries, base, defaults, hosts, nextOrd)
 		}
 	}
+	if entity.kind == "note" {
+		if notes, ok := value.([]savedNote); ok {
+			return appendNoteEntries(entries, nil, base, defaults, notes, nextOrd)
+		}
+	}
+	if entity.kind == "note-folder" {
+		if folders, ok := value.([]savedNoteFolder); ok {
+			return appendNoteFolderEntries(entries, nil, base, defaults, folders, nextOrd)
+		}
+	}
 	raw, err := json.Marshal(value)
 	if err != nil {
 		return nil, nextOrd, err
@@ -308,8 +318,8 @@ func sameSavedHost(left, right savedHost) bool {
 		left.ForwardX11 == right.ForwardX11 && left.AgentForward == right.AgentForward &&
 		left.InteractiveOnly == right.InteractiveOnly && left.DeviceConsole == right.DeviceConsole &&
 		left.SendLocale == right.SendLocale &&
-		left.NoHistory == right.NoHistory && left.LoginCommand == right.LoginCommand &&
-		left.LoginCommandPolicy == right.LoginCommandPolicy && left.Transfer == right.Transfer &&
+		left.NoHistory == right.NoHistory && left.LoginCommand == right.LoginCommand && left.SetEnv == right.SetEnv &&
+		left.LoginCommandPolicy == right.LoginCommandPolicy && left.LoginPrompt == right.LoginPrompt && left.Transfer == right.Transfer &&
 		left.IdleKeepAliveSeconds == right.IdleKeepAliveSeconds && left.IdleInput == right.IdleInput &&
 		left.IdleInputCustom == right.IdleInputCustom &&
 		slices.Equal(left.RemoteLogPaths, right.RemoteLogPaths) &&

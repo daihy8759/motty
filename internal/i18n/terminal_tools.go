@@ -414,7 +414,17 @@ type ToolsMessages struct {
 	SearchEmptyFmt    string
 
 	// Importing sessions from other clients.
-	ImportSessions               string
+	ImportSessions string
+	// Importing hosts through an AI agent: the menu row and dialog title, the
+	// one explanation, the three actions and the two ways the clipboard can fail.
+	ImportAgent                  string
+	ImportAgentBody              string
+	ImportAgentCopy              string
+	ImportAgentCopied            string
+	ImportAgentPaste             string
+	ImportAgentFile              string
+	ImportAgentInvalid           string
+	ImportAgentNoValid           string
 	ImportChooserTitle           string
 	ImportChooserBody            string
 	ImportEncodingTitle          string
@@ -1189,6 +1199,7 @@ type ToolsMessages struct {
 	BgHideApplication                 string
 	BgHideApplicationDescription      string
 	BgVisibility                      string
+	BgBlur                            string
 	BgLoading                         string
 	BgErrFmt                          string
 	BgErrTooLarge                     string
@@ -1250,10 +1261,16 @@ type ToolsMessages struct {
 	AlgoCustomField                   string
 	AlgoCustomPlaceholder             string
 	ErrAlgoRequired                   string
+	SetEnvField                       string
+	SetEnvPlaceholder                 string
+	ErrSetEnv                         string
 	LoginCommandField                 string
 	LoginCommandPlaceholder           string
 	ErrLoginCommand                   string
 	LoginCommandPolicyField           string
+	LoginPromptField                  string
+	LoginPromptPlaceholder            string
+	ErrLoginPrompt                    string
 	LoginPasswordField                string
 	LoginPasswordPlaceholder          string
 	LoginCommandStopOnError           string
@@ -1303,6 +1320,9 @@ type ToolsMessages struct {
 	FilesColumnsReset                    string
 	FilesColumnsClose                    string
 	FilesDownloadDirectory               string
+	FilesDownloadByHostDate              string
+	FilesDownloadByHostDateDescription   string
+	FilesDownloadOrganizeFailedFmt       string
 	FilesResizeColumn                    string
 	FilesDownloadAskDescription          string
 	FilesDownloadCurrentFmt              string
