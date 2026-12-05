@@ -1084,6 +1084,18 @@ func TestAssistantExecStillRefusesUnsafeIntegratedPrompt(t *testing.T) {
 			},
 		},
 		{
+			name: "ctrl-l-with-an-edited-line",
+			act: func(t *testing.T, w *integratedExecWorld) {
+				session := &w.state.sessions[0]
+				w.state.typed(session, []byte("rm -rf"))
+				w.shell.say("rm -rf")
+				w.state.Wake()
+				w.state.typed(session, []byte{12})
+				w.shell.say("\x1b[H\x1b[2J" + w.prompt + folderSyncMarker(session, "B") + "rm -rf")
+				w.state.Wake()
+			},
+		},
+		{
 			name: "running-program",
 			act: func(t *testing.T, w *integratedExecWorld) {
 				session := &w.state.sessions[0]

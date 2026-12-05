@@ -660,8 +660,13 @@ func (state *State) configureTerminal(session *Session) {
 	session.term.screen.SetPromptReady(func() {
 		if current, ok := state.sessionByIDPointer(sessionID); ok && current.term != nil {
 			t := current.term
+			_, hasInputStart := t.screen.InputStart()
+			redrewEmptyPrompt := t.execInputClearOnly && t.screen.AtPrompt() && hasInputStart
+			if redrewEmptyPrompt {
+				t.promptStarted, t.promptDirty = true, false
+			}
 			t.promptReady = t.promptStarted && !t.promptDirty && t.commandReporting && t.submittedLines == 0
-			if t.promptReady || t.execNewPrompt || (t.execInputClearOnly && t.screen.InputEmpty()) {
+			if t.promptReady || t.execNewPrompt || redrewEmptyPrompt {
 				t.execInputPending = false
 				t.execInputSawText = false
 				t.execInputClearOnly = false
@@ -1142,7 +1147,8 @@ func (t *terminal) adoptIdleClock() {
 func (t *terminal) noteShellInput(p []byte) {
 	t.inputScreenVersion = t.screen.Version()
 	t.execInputSeq++
-	t.execInputClearOnly = len(p) == 1 && p[0] == 12 && !t.execInputPending && t.screen.InputEmpty()
+	t.execInputClearOnly = len(p) == 1 && p[0] == 12 && !t.execInputPending &&
+		(t.promptIdle() || t.screen.InputEmpty())
 	t.execInputPending = true
 	t.execInputSawText = t.screen.AtPrompt() && !t.screen.InputEmpty()
 	t.execNewPrompt = false
