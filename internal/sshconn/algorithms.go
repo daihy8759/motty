@@ -38,6 +38,19 @@ func CompatibleAlgorithms() Algorithms {
 	}
 }
 
+// DefaultAlgorithms lists the selectable algorithms offered to a new host when
+// no overrides are set. The transport also advertises protocol aliases and
+// prefers a previously trusted host key when one is on file.
+func DefaultAlgorithms() Algorithms {
+	kex := defaultKeyExchanges()
+	config := ssh.Config{KeyExchanges: kex}
+	config.SetDefaults()
+	// Keep the selectable names that this build offers. SetDefaults may add a
+	// wire alias for curve25519 that is not a separate user preference.
+	kex = slices.DeleteFunc(kex, func(name string) bool { return !slices.Contains(config.KeyExchanges, name) })
+	return Algorithms{KeyExchanges: kex, Ciphers: config.Ciphers, MACs: config.MACs, HostKeys: ssh.DefaultHostKeyAlgorithms()}
+}
+
 // defaultKeyExchanges is what a host with no algorithm choice offers: every key
 // exchange the library implements and considers secure, in its own preference
 // order, then diffie-hellman-group14-sha1, which the library keeps last in its
@@ -75,25 +88,31 @@ func (err *HostKeyAlgorithmError) Error() string {
 		strings.Join(err.Wanted, ", "), strings.Join(err.Trusted, ", "))
 }
 
+// AlgorithmNames splits an editable custom policy without discarding unknown
+// names. The host editor and the connection parser use the same separators.
+func AlgorithmNames(list string) []string {
+	return strings.FieldsFunc(list, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' || r == '\n' })
+}
+
 // ParseAlgorithms reads names separated by commas or blanks and sorts each into
 // the kind it belongs to, keeping the order given: the first is preferred. A
 // kind the list does not mention keeps the defaults. A name this build does not
 // implement is an error rather than silently ignored, so a typo cannot quietly
 // leave a connection on the defaults.
 func ParseAlgorithms(list string) (Algorithms, error) {
-	supported, weak := ssh.SupportedAlgorithms(), ssh.InsecureAlgorithms()
+	available := CompatibleAlgorithms()
 	var result Algorithms
 	type kind struct {
 		known  []string
 		target *[]string
 	}
 	kinds := []kind{
-		{slices.Concat(supported.KeyExchanges, weak.KeyExchanges), &result.KeyExchanges},
-		{slices.Concat(supported.Ciphers, weak.Ciphers), &result.Ciphers},
-		{slices.Concat(supported.MACs, weak.MACs), &result.MACs},
-		{slices.Concat(supported.HostKeys, weak.HostKeys), &result.HostKeys},
+		{available.KeyExchanges, &result.KeyExchanges},
+		{available.Ciphers, &result.Ciphers},
+		{available.MACs, &result.MACs},
+		{available.HostKeys, &result.HostKeys},
 	}
-	for _, name := range strings.FieldsFunc(list, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' || r == '\n' }) {
+	for _, name := range AlgorithmNames(list) {
 		placed := false
 		for _, kind := range kinds {
 			if slices.Contains(kind.known, name) {
@@ -203,10 +222,8 @@ func hostKeyAlgorithms(known, wanted []string) ([]string, error) {
 	return offer, nil
 }
 
-// defaultHostKeys is the set the library offers when no list is given: its
-// supported host-key algorithms and the weak ones it still keeps (ssh-rsa), the
-// same set CompatibleAlgorithms ends with. The library does not export the
-// default list itself.
+// defaultHostKeys is the fallback order for an already-known host. The secure
+// algorithms precede the legacy ones after the trusted keys have had priority.
 func defaultHostKeys() []string {
 	return slices.Concat(ssh.SupportedAlgorithms().HostKeys, ssh.InsecureAlgorithms().HostKeys)
 }

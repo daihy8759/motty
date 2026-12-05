@@ -129,7 +129,10 @@ func (state *State) activeTerminalTools(session *Session, toolList *[maxBarTools
 	if hint, style, offered := state.remoteStatsToggle(session); offered {
 		tools = append(tools, barTool{id: hitRemoteStats, icon: iconGauge, hint: hint, style: style})
 	}
-	tools = append(tools, barTool{id: hitProcessToolsOpen, icon: iconProcess, hint: state.messages.Tools.RemoteMenu, disabled: !state.remoteToolsOffered(session), style: iconButtonQuiet})
+	tools = append(tools,
+		barTool{id: hitContainerToolsOpen, icon: iconDocker, hint: state.messages.Tools.RemoteContainersMenu, disabled: !state.remoteToolsOffered(session), style: iconButtonQuiet},
+		barTool{id: hitProcessToolsOpen, icon: iconProcess, hint: state.messages.Tools.RemoteProcessesMenu, disabled: !state.remoteToolsOffered(session), style: iconButtonQuiet},
+	)
 	if tool, ok := state.serverLogsRailTool(session, true); ok {
 		tools = append(tools, tool)
 	}
@@ -173,7 +176,7 @@ func (state *State) activeTerminalTools(session *Session, toolList *[maxBarTools
 	// The value is formatted by the badge's own paint, not here: this list is
 	// rebuilt several times per frame.
 	if state.latencyAvailable(session) {
-		ordered = append(ordered, barTool{id: hitToolbarLatency, icon: iconActivity})
+		ordered = append(ordered, barTool{id: hitToolbarLatency, icon: iconLatency})
 	}
 	return ordered
 }

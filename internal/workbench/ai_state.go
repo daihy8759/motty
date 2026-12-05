@@ -122,6 +122,7 @@ type aiRun struct {
 type aiSettings struct {
 	autoUpTo     risk.Level
 	maxSteps     int
+	maxTargets   int
 	contextLines int
 	maxTextBytes int
 	redact       bool
@@ -139,7 +140,7 @@ type aiSettings struct {
 }
 
 func defaultAISettings() aiSettings {
-	return aiSettings{autoUpTo: risk.Low, maxSteps: 30, contextLines: 60, maxTextBytes: attach.MaxTextBytes, redact: true, keepHistory: true, sendKey: aiSendOnEnter, mcpMode: gate.ModeObserve, agentMode: gate.ModeObserve}
+	return aiSettings{autoUpTo: risk.Low, maxSteps: 30, maxTargets: defaultAITargetLimit, contextLines: 60, maxTextBytes: attach.MaxTextBytes, redact: true, keepHistory: true, sendKey: aiSendOnEnter, mcpMode: gate.ModeObserve, agentMode: gate.ModeObserve}
 }
 
 // aiState is everything the assistant keeps in a window. It costs nothing until
@@ -341,8 +342,8 @@ func (state *State) reloadAI() {
 }
 
 // reloadAISettings refreshes choices shared by already-open windows. It reads
-// only an opened store and never saves or changes a conversation, a running
-// request, or a settings dialog's draft.
+// only an opened store and never saves or changes a running request or a
+// settings dialog's draft. A reduced target limit trims the next selection.
 func (state *State) reloadAISettings() {
 	ai := &state.ai
 	if ai.store == nil {
@@ -371,6 +372,11 @@ func (state *State) reloadAISettings() {
 	read("ai.max_steps", func(v string) {
 		if n, err := strconv.Atoi(v); err == nil && n >= aiStepsMin && n <= aiStepsMax {
 			settings.maxSteps = n
+		}
+	})
+	read("ai.max_targets", func(v string) {
+		if n, err := strconv.Atoi(v); err == nil && n >= aiTargetsMin && n <= aiTargetsMax {
+			settings.maxTargets = n
 		}
 	})
 	read("ai.context_lines", func(v string) {
@@ -410,6 +416,9 @@ func (state *State) reloadAISettings() {
 	}
 	if !failed {
 		ai.settings = settings
+		// The next question follows a reduced limit. A running request keeps
+		// the references and backend bindings captured when it started.
+		ai.extras = state.aiExtraTargets()
 		ai.agentTransferRoots = transferRoots
 		state.aiApplyScope() // a conversation following the setting follows it mid-request too
 	}
@@ -961,7 +970,16 @@ func (state *State) aiSendIn(fresh bool) bool {
 		}
 	}
 	if !retry {
-		sent += state.aiMentionContext(question, attached)
+		contextReferences := references
+		// An explicit mention of the default still attaches its text in Agent
+		// mode. It consumes no extra slot and is already bound as the target.
+		for _, id := range findMentions(question, state.mentionNames(nil)) {
+			if sessionHandle(id) == target.ID {
+				contextReferences = append(slices.Clone(references), target)
+				break
+			}
+		}
+		sent += state.aiMentionContext(contextReferences, attached)
 		sent += aiNoteReferenceContext(noteRefs)
 	}
 	if !retry && ai.settings.keepHistory && ai.store != nil && len(sent) > store.MaxTextBytes {
