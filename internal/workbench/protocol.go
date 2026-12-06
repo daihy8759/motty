@@ -127,6 +127,10 @@ func (protocol hostProtocol) isDesktop() bool {
 	return protocol == protocolVNC || protocol == protocolRDP
 }
 
+func (protocol hostProtocol) hasEnterKeyChoice() bool {
+	return protocol == protocolSSH || protocol == protocolTelnet || protocol == protocolSerial
+}
+
 // isDesktop reports whether the host is a remote desktop: its tab shows a
 // picture, not a terminal.
 func (host Host) isDesktop() bool {
@@ -179,6 +183,7 @@ type savedTransport struct {
 	// key sends BS instead of DEL; empty (or missing) sends DEL, as a host that
 	// never chose one always did.
 	Backspace string `json:"backspace,omitempty"`
+	EnterCRLF bool   `json:"enter_crlf,omitempty"`
 	// Proxy is nil when this host inherits the global outbound proxy. An entry
 	// whose kind is "direct" explicitly bypasses it.
 	Proxy *savedOutboundProxy `json:"proxy,omitempty"`
@@ -277,7 +282,8 @@ type savedTransport struct {
 
 func (host Host) transport() savedTransport {
 	transport := savedTransport{Proxy: savedHostProxy(host.Proxy), Credential: host.Credential,
-		ProxyProfile: host.ProxyProfile, ProxyBypass: host.ProxyBypass}
+		ProxyProfile: host.ProxyProfile, ProxyBypass: host.ProxyBypass,
+		EnterCRLF: host.Protocol.hasEnterKeyChoice() && host.EnterCRLF}
 	// UTF-8 is the empty value, so a host that never chose a charset keeps its
 	// old record byte-for-byte.
 	if host.Encoding != "" && host.Encoding != charset.UTF8 {
@@ -387,9 +393,11 @@ func (host *Host) applyTransport(transport savedTransport) bool {
 	host.Encoding = encoding
 	host.Terminal = terminalSSH
 	host.applyIdleKeepAlive(transport)
+	host.EnterCRLF = false
 	switch transport.Protocol {
 	case "", "ssh":
 		host.Protocol = protocolSSH
+		host.EnterCRLF = transport.EnterCRLF
 		if !transport.SSHOptions.Valid() {
 			return false
 		}
@@ -448,6 +456,7 @@ func (host *Host) applyTransport(transport savedTransport) bool {
 		return host.applyTransfer(transport.Transfer) && host.applyAlgo(transport.Algorithms, transport.AlgorithmList)
 	case "telnet":
 		host.Protocol, host.Credential = protocolTelnet, ""
+		host.EnterCRLF = transport.EnterCRLF
 		host.Backspace = restoredBackspace(transport.Backspace)
 	case "vnc":
 		host.Protocol, host.ViaSSH, host.Clipboard, host.Chromeless = protocolVNC, transport.ViaSSH, transport.Clipboard, transport.Chromeless
@@ -489,6 +498,7 @@ func (host *Host) applyTransport(transport savedTransport) bool {
 			return false
 		}
 		host.Protocol, host.Line = protocolSerial, line
+		host.EnterCRLF = transport.EnterCRLF
 		host.Backspace = restoredBackspace(transport.Backspace)
 	default:
 		return false

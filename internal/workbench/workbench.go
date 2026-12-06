@@ -439,10 +439,16 @@ var (
 
 const ()
 
-// TitlebarHeight is the height of the window bar the workbench paints under the
-// traffic lights. The window gives it to the platform as the custom titlebar
-// strip, so the lights are centered in it and dragging it moves the window.
+// TitlebarHeight is the height of the main window's bar: the strip the
+// workbench paints under the traffic lights, with room for its tabs. The window
+// gives it to the platform as the custom titlebar strip, so the lights are
+// centered in it and dragging it moves the window.
 const TitlebarHeight = float32(36)
+
+// standaloneTitlebarHeight is the strip of a detached content window (a file
+// transfer, editor, tools or note window). It follows the platform's own title
+// strip instead of the main window's taller tab bar.
+const standaloneTitlebarHeight = float32(28)
 
 const (
 	windowBarHeight = TitlebarHeight
@@ -600,7 +606,9 @@ type State struct {
 	// terminals and leaves out every page, panel and tool of host management
 	// (see terminal_only.go). It covers the other preferences without changing
 	// them, so turning it off brings the window back as it was.
-	terminalOnly bool
+	terminalOnly     bool
+	appNavigation    appNavigationState
+	rdpFloatingHosts bool
 	// elevated is set for the window of an elevated copy of the program, and
 	// elevatedShell is the shell its first terminal still has to start (elevated.go).
 	elevated           bool
@@ -692,7 +700,7 @@ type State struct {
 	hostActionIDs      []uint32
 	hostGroups         []hostGroup
 	hostSide           hostCatalogSide
-	systemUserHint     systemUserHintCache
+	hostLoginHint      hostDefaultUserHintCache
 	hostsPanel         hostsPanel
 	// panelDocks is the edge each side panel is docked to (dock_plan.go), and
 	// dockDragPanel is 1 plus the panel whose divider the pointer holds.
@@ -738,6 +746,8 @@ type State struct {
 	hostView        hostViewMode
 	hostOrder       hostOrderMode
 	hostOrderMenu   bool
+	hostFields      hostListFields
+	hostFieldsMenu  bool
 	hostOrderButton gfx.Rect
 	hostSort        hostSortState
 	bg              backgroundState
@@ -858,6 +868,8 @@ type State struct {
 	menuBarInactive      bool
 	appearance           appearance
 	appearanceMode       appearanceMode
+	applicationTheme     applicationTheme
+	applicationThemeUI   applicationThemeControls
 	cornerStyle          cornerStyle
 	terminalTransparency ui.SliderState
 	// Viva reads the upload preference when it creates each window's renderer.
@@ -933,6 +945,8 @@ type State struct {
 	connectionReconnect   reconnectPolicy
 	defaultSSHPort        int
 	sshPortEdit           numberStepperEdit
+	defaultSSHUsername    string
+	sshUsernameField      ui.Field
 	closeOnEnd            closeOnEndPolicy
 	restoreConnect        restoreConnectPolicy
 	// What a launch opens once, from the first Wake (see openStartupSessions):
@@ -1135,6 +1149,8 @@ type State struct {
 	terminalSchemes [2]string
 	// dirSchemes are the user's own schemes from the data folder, loaded before
 	// the saved state restores the ids that select them.
+	managedSchemes []colorScheme
+	themeEditor    themeEditorState
 	dirSchemes     []colorScheme
 	dirSchemeIndex map[string]int
 	// schemeFilter is the drawer's search box. View state, so it is not kept.
@@ -1658,6 +1674,8 @@ func (state *State) resolveAppearance() appearance {
 		return appearanceLight
 	case appearancePinnedDark:
 		return appearanceDark
+	case appearanceCustom:
+		return state.applicationTheme.colorAppearance()
 	}
 	if state.options.SystemAppearance() == app.AppearanceLight {
 		return appearanceLight
@@ -1669,13 +1687,16 @@ func (state *State) resolveAppearance() appearance {
 // system again, and reports whether anything changed.
 func (state *State) chooseAppearanceMode(mode appearanceMode) bool {
 	changed := state.appearanceMode != mode
-	state.appearanceMode = mode
-	state.syncNativeAppearance() // before the system is read: a pin hides it
-	if look := state.resolveAppearance(); look != state.appearance {
-		state.setAppearance(look)
-		changed = true
+	if mode == appearanceCustom && len(state.applicationTheme.BaseColors) == 0 {
+		state.seedApplicationThemeFromTerminal()
 	}
-	return changed
+	state.appearanceMode = mode
+	state.applicationThemeUI.opacity.Value = float32(state.applicationOpacity())
+	state.syncNativeAppearance() // before the system is read: a pin hides it
+	look := state.resolveAppearance()
+	lookChanged := look != state.appearance
+	state.setAppearance(look)
+	return changed || lookChanged
 }
 
 // syncNativeAppearance has what the system draws around the window (its buttons,
@@ -1687,6 +1708,12 @@ func (state *State) syncNativeAppearance() {
 		state.options.SetNativeAppearance(app.AppearanceLight)
 	case appearancePinnedDark:
 		state.options.SetNativeAppearance(app.AppearanceDark)
+	case appearanceCustom:
+		if state.resolveAppearance() == appearanceLight {
+			state.options.SetNativeAppearance(app.AppearanceLight)
+		} else {
+			state.options.SetNativeAppearance(app.AppearanceDark)
+		}
 	default:
 		state.options.SetNativeAppearance(app.AppearanceUnknown)
 	}
@@ -1713,7 +1740,7 @@ func (state *State) setAppearance(appearance appearance) {
 		state.schemePreview.sawHover = false
 	}
 	state.appearance = appearance
-	state.pal = appearance.palette()
+	state.pal = state.resolveApplicationPalette(appearance)
 	state.theme = state.pal.theme()
 	state.rebuildTerminalLook()
 	state.invalidateRemoteToolsWindows()
@@ -2279,6 +2306,9 @@ func (state *State) click(id gfx.ID, feedback bool) {
 	case modalFontPicker:
 		state.clickFontPicker(id)
 		return
+	case modalThemeEditor:
+		state.clickThemeEditor(id)
+		return
 	case modalIconColorPicker:
 		state.clickIconColorPicker(id)
 		return
@@ -2364,7 +2394,7 @@ func (state *State) click(id gfx.ID, feedback bool) {
 		state.clickCopyCredentialConfirmDialog(id)
 		return
 	}
-	if state.clickHostOrder(id) || state.clickHostsPanel(id) || state.clickToolbarDockMenu(id) || state.clickWorkspaceTemplateManagement(id) ||
+	if state.clickHostOrder(id) || state.clickHostFields(id) || state.clickHostsPanel(id) || state.clickToolbarDockMenu(id) || state.clickWorkspaceTemplateManagement(id) ||
 		state.clickHostGroupActions(id) || state.clickTabMenu(id) {
 		return
 	}
@@ -2490,6 +2520,8 @@ func (state *State) click(id gfx.ID, feedback bool) {
 	case state.devClick(id):
 		// The development-only component gallery handled it; a release build has
 		// no such page, so this is never its click.
+	case id == hitAppNavigation:
+		state.toggleAppNavigation()
 	case id == hitSettings || id == hitWindowSettings:
 		state.openSettings()
 	case id == hitShortcutClearAll:
@@ -3398,6 +3430,9 @@ func (state *State) Pointer(event gfx.PointerEvent) (outcome gfx.EventResult) {
 }
 
 func (state *State) pointer(event gfx.PointerEvent) gfx.EventResult {
+	if result, handled := state.dashboardSimpleColumnPointer(event); handled {
+		return result
+	}
 	if state.modal == modalNone && state.activeSection == sectionSnippets && event.Kind == gfx.PointerDown {
 		state.snippets.inline.abandonOther(event.Target)
 	}

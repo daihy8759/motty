@@ -148,6 +148,7 @@ type terminal struct {
 	execInputPending      bool          // shell input has not yet been reliably acknowledged
 	execInputSawText      bool          // prompt input became non-empty while execInputPending
 	execInputClearOnly    bool          // only Ctrl-L was sent at an already-empty clean prompt
+	execClearPrompt       string        // trimmed prompt before cursor when Ctrl-L was sent
 	execCommandEnded      bool          // an active command finished via OSC 133;D before the next 133;A
 	execNewPrompt         bool          // OSC 133;A started a fresh prompt after a command ended
 	folderToken           string
@@ -638,6 +639,7 @@ func (state *State) configureTerminal(session *Session) {
 				t.execNewPrompt = false
 			}
 			t.execInputClearOnly = false
+			t.execClearPrompt = ""
 			t.execInputSawText = false
 			if t.commandActive || (!t.commandReporting && t.folderIntegrationSeen && t.keyedSincePrompt) {
 				t.commandActive = false
@@ -666,10 +668,12 @@ func (state *State) configureTerminal(session *Session) {
 				t.promptStarted, t.promptDirty = true, false
 			}
 			t.promptReady = t.promptStarted && !t.promptDirty && t.commandReporting && t.submittedLines == 0
-			if t.promptReady || t.execNewPrompt || redrewEmptyPrompt {
+			promptOnlyIdle := !t.promptDirty && t.folderIntegrationSeen && !t.commandReporting && t.promptStarted
+			if t.promptReady || promptOnlyIdle || t.execNewPrompt || redrewEmptyPrompt || (t.execInputClearOnly && t.screen.InputEmpty()) {
 				t.execInputPending = false
 				t.execInputSawText = false
 				t.execInputClearOnly = false
+				t.execClearPrompt = ""
 				t.execNewPrompt = false
 			}
 			// Readline redraws PS1 (including B) on resize without starting a
@@ -719,6 +723,7 @@ func (state *State) configureTerminal(session *Session) {
 			t.execCommandEnded = false
 			t.execNewPrompt = false
 			t.execInputClearOnly = false
+			t.execClearPrompt = ""
 			t.execInputSawText = false
 			t.inputGuard.start()
 			t.promptReady, t.promptStarted = false, false
@@ -747,6 +752,7 @@ func (t *terminal) resetFolderSync() {
 	t.screen.SetPromptToken(t.folderToken)
 	t.promptReady, t.promptStarted, t.promptDirty = false, false, false
 	t.execInputPending, t.execInputSawText, t.execInputClearOnly = false, false, false
+	t.execClearPrompt = ""
 	t.execCommandEnded, t.execNewPrompt = false, false
 	t.inputLine = false
 	t.keyedSincePrompt = false
@@ -831,7 +837,7 @@ func (t *terminal) powerShellLineEditorOwnsInput() bool {
 	if t.shellKind() != shellkind.PowerShell {
 		return false
 	}
-	return !t.folderIntegrationSeen || t.inputLine
+	return !t.folderIntegrationSeen || t.inputLine || t.settledClearPrompt()
 }
 
 // setEncoding chooses the charset of the shell's byte stream. It is called when
@@ -1066,6 +1072,25 @@ func (t *terminal) noteAssistantInput(p []byte) {
 	t.submittedLines = submitted + 1
 }
 
+// sendRawInput writes keys the assistant sent as raw input. They go through the
+// terminal's own input bookkeeping so a later terminal_exec does not type into
+// a half-edited line; they are not the user's command, so the command history
+// and completion never see them.
+func (t *terminal) sendRawInput(p []byte) bool {
+	if t.shell == nil || len(p) == 0 || t.transferHoldsInput || t.injection.holding() {
+		return false
+	}
+	t.pauseInitialization()
+	t.selection.clear()
+	t.screen.ScrollToBottom()
+	accepted := t.writeShellInput(p)
+	t.inputSent = t.inputSent || accepted
+	if accepted {
+		t.noteShellInput(p)
+	}
+	return accepted
+}
+
 // sendSecret writes an autofill answer to the shell. It is not typed input, so
 // it is neither recorded nor mistaken for the user's own keys.
 func (t *terminal) sendSecret(p []byte) bool {
@@ -1148,11 +1173,17 @@ func (t *terminal) noteShellInput(p []byte) {
 	// Debt the shell has proved stale must not outlive the prompt it was
 	// proved at: the user's next line would otherwise be counted as typeahead
 	// too, and promptReady would never come back for this shell.
+	wasSettledClear := t.settledClearPrompt()
+	prevClearOnly, prevClearPrompt := t.execInputClearOnly, t.execClearPrompt
 	t.releaseSettledInput()
+	clearPrompt, clearOnly := t.cleanPromptBeforeClear(p, wasSettledClear, prevClearOnly, prevClearPrompt)
 	t.inputScreenVersion = t.screen.Version()
 	t.execInputSeq++
-	t.execInputClearOnly = len(p) == 1 && p[0] == 12 && !t.execInputPending &&
-		(t.promptIdle() || t.screen.InputEmpty())
+	// A Ctrl-L is a clear either through the settled redraw detection above or
+	// through the local prompt-idle heuristic, so both paths keep working.
+	t.execInputClearOnly = clearOnly || (len(p) == 1 && p[0] == 12 && !t.execInputPending &&
+		(t.promptIdle() || t.screen.InputEmpty()))
+	t.execClearPrompt = clearPrompt
 	t.execInputPending = true
 	t.execInputSawText = t.screen.AtPrompt() && !t.screen.InputEmpty()
 	t.execNewPrompt = false
@@ -2567,12 +2598,12 @@ func (state *State) terminalKey(session *Session, event gfx.KeyEvent) gfx.EventR
 		t.noteAcceptedKey(event)
 		return handled
 	}
+	if event.Key == gfx.KeyEnter && event.Modifiers == 0 {
+		return state.terminalEnter(session, event)
+	}
 	var bytes []byte
 	win32Key := false
-	if modes.Win32Input {
-		bytes = term.EncodeWin32Key(event)
-		win32Key = len(bytes) > 0
-	} else if runtime.GOOS == "darwin" && t.screen.KeyboardFlags() == 0 && !modes.AltScreen &&
+	if !modes.Win32Input && runtime.GOOS == "darwin" && t.screen.KeyboardFlags() == 0 && !modes.AltScreen &&
 		event.Modifiers == gfx.ModifierAlt && !event.Release {
 		// Match macOS Terminal's word movement when the shell owns the key.
 		// Alternate-screen programs and negotiated keyboard modes keep their keys.
@@ -2594,7 +2625,7 @@ func (state *State) terminalKey(session *Session, event gfx.KeyEvent) gfx.EventR
 		}
 	}
 	if len(bytes) == 0 {
-		bytes = term.EncodeKeyEvent(event, t.screen.KeyboardFlags(), modes.AppCursorKeys, t.backspace.byte())
+		bytes, win32Key = t.encodeTerminalKey(event)
 	}
 	if len(bytes) > 0 {
 		if event.Release || event.Key.IsModifier() {
@@ -2607,25 +2638,73 @@ func (state *State) terminalKey(session *Session, event gfx.KeyEvent) gfx.EventR
 			}
 			return handled
 		}
-		scrolled := t.screen.ViewOffset() > 0
 		logical := bytes
 		if win32Key {
 			logical = term.Win32LogicalKey(event)
 		}
-		var predictionChanged bool
-		if len(logical) == 1 && (logical[0] == '\t' || logical[0] == '\r' || logical[0] == '\n') {
-			predictionChanged = t.prediction.seal()
-		} else {
-			predictionChanged = t.prediction.reset()
-		}
+		handled.Repaint = t.prepareTypedKey(logical)
 		if win32Key {
 			state.typedWin32Key(session, bytes, logical, true)
 		} else {
 			state.typed(session, bytes)
 		}
-		handled.Repaint = scrolled || predictionChanged
 	}
 	return handled
+}
+
+// prepareTypedKey reports whether typing will change the view or its prediction.
+func (t *terminal) prepareTypedKey(logical []byte) bool {
+	scrolled := t.screen.ViewOffset() > 0
+	if len(logical) == 1 && (logical[0] == '\t' || logical[0] == '\r' || logical[0] == '\n') {
+		return t.prediction.seal() || scrolled
+	}
+	return t.prediction.reset() || scrolled
+}
+
+func (t *terminal) encodeTerminalKey(event gfx.KeyEvent) ([]byte, bool) {
+	modes := t.screen.Modes()
+	if modes.Win32Input {
+		if packet := term.EncodeWin32Key(event); len(packet) > 0 {
+			return packet, true
+		}
+	}
+	return term.EncodeKeyEvent(event, t.screen.KeyboardFlags(), modes.AppCursorKeys, t.backspace.byte()), false
+}
+
+// Each pane encodes a physical Enter for its own host and keyboard protocol.
+// The editor, history and completion still see a single logical return.
+func (state *State) terminalEnter(source *Session, event gfx.KeyEvent) gfx.EventResult {
+	result := gfx.EventResult{Handled: true}
+	if source.term.transferHoldsInput {
+		return result
+	}
+	send := func(target *Session) bool {
+		t := target.term
+		wire, win32 := t.encodeTerminalKey(event)
+		if len(wire) == 0 {
+			return true // this pane ignores releases; another pane may have requested them
+		}
+		if event.Release {
+			return t.sendKeyState(wire)
+		}
+		logical := wire
+		if win32 {
+			logical = term.Win32LogicalKey(event)
+		} else if target.host.EnterCRLF && len(wire) == 1 && wire[0] == '\r' {
+			wire = []byte("\r\n")
+		}
+		if target == source {
+			result.Repaint = t.prepareTypedKey(logical)
+			if len(logical) > 0 {
+				state.completionFlushPendingCycle(source)
+			}
+		}
+		return t.sendLogicalInput(wire, logical, true, true, len(logical) == 0)
+	}
+	if send(source) && state.broadcasting(source.ID) {
+		state.forEachBroadcastPeer(source.ID, func(peer *Session) { send(peer) })
+	}
+	return result
 }
 
 // terminalToolbarKey keeps arrow navigation inside the visible tool rail.
@@ -2806,7 +2885,7 @@ func (state *State) Scroll(event gfx.ScrollEvent) gfx.EventResult {
 		result.Handled = true
 		return result
 	}
-	if state.modal == modalForm {
+	if state.modal == modalForm || state.modal == modalThemeEditor {
 		// The form's multiline fields are page text areas: the page scrolls them,
 		// and the dialog keeps the wheel from the window behind it.
 		result := state.windowPage().RouteWheel(event)

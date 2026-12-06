@@ -524,6 +524,7 @@ type ToolsMessages struct {
 	FlowHardware           string
 	FlowSoftware           string
 	FieldBackspace         string
+	FieldEnterKey          string
 	BackspaceDEL           string
 	BackspaceCtrlH         string
 	PortsPicker            string
@@ -1272,6 +1273,12 @@ type ToolsMessages struct {
 	HostPrivacyAddress                string
 	HostPrivacyUser                   string
 	HostPrivacyHiddenHost             string
+	HostFields                        string
+	HostFieldAddress                  string
+	HostFieldProtocol                 string
+	HostFieldTags                     string
+	HostFieldNotes                    string
+	HostFieldStatus                   string
 	BgGroup                           string
 	BgRow                             string
 	BgRowNone                         string

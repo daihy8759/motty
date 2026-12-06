@@ -110,7 +110,7 @@ func TestHostGroupToolbarSelectionReplacesFiltersWithoutMovingTheList(t *testing
 				}
 				for _, id := range []gfx.ID{hitExportHosts, hitEditHost, hitCopyHost, hitMoveHostGroup, hitDashboardAddHosts, hitDeleteHost} {
 					hit, ok := hitByID(canvas, id)
-					if !ok || hit.Bounds.Y+hit.Bounds.Height > state.chrome.hostList.Y {
+					if !ok || hit.Bounds.Y < 0 || hit.Bounds.Y+hit.Bounds.Height > state.chrome.hostList.Y {
 						t.Fatalf("batch action %s is missing from the header or overlaps the host list: %+v", tree.Text(id), hit)
 					}
 					if (id == hitEditHost || id == hitCopyHost) && hit.Disabled != (count > 1) {
@@ -118,11 +118,10 @@ func TestHostGroupToolbarSelectionReplacesFiltersWithoutMovingTheList(t *testing
 					}
 				}
 				if count == 1 {
-					oneRowTop := state.chrome.hostList.Y
 					state.Click(hitHostCheckList.At(int(second)))
 					paintAt(state, size)
-					if state.chrome.hostList.Y != oneRowTop {
-						t.Fatal("another check added another toolbar row")
+					if state.chrome.hostList.Y != listTop {
+						t.Fatal("another check moved the host list")
 					}
 					state.Click(hitHostCheckList.At(int(second)))
 				}

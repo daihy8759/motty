@@ -24,6 +24,8 @@ type hostEditor struct {
 	// A new SSH host starts with the port from Connection settings.
 	// Loading an existing or copied host clears this override.
 	newSSHPort int
+	// The fallback for the current draft when saving or testing a new SSH host.
+	defaultSSHUsername string
 
 	label   text.Editor
 	address text.Editor
@@ -162,6 +164,7 @@ type hostEditor struct {
 	flow             serial.Flow
 	// backspace is the byte the Backspace key of a host that asks for it sends.
 	backspace backspaceKey
+	enterCRLF bool
 	// viaSSH, clipboard and chromeless are the switches of a VNC or RDP host;
 	// console, noAudio, microphone, allMonitors and the security switches
 	// are RDP's own: the server's console (administrative) session, muting
@@ -456,6 +459,7 @@ var serialPorts = serial.Ports
 
 func (editor *hostEditor) load(host Host) {
 	editor.newSSHPort = 0
+	editor.defaultSSHUsername = ""
 	editor.agentAccessChanged = false
 	editor.form = hostFormScroll{}
 	editor.notes = text.Editor{}
@@ -527,6 +531,7 @@ func (editor *hostEditor) load(host Host) {
 	if hostAsksBackspace(host.Protocol, host.Terminal) {
 		editor.backspace = host.Backspace
 	}
+	editor.enterCRLF = host.EnterCRLF
 	editor.terminal = host.Terminal
 	editor.viaSSH, editor.clipboard, editor.chromeless = host.ViaSSH, host.Clipboard, host.Chromeless
 	editor.console = host.Protocol == protocolRDP && host.Console
@@ -580,6 +585,10 @@ func (editor *hostEditor) loadWSL(host Host) {
 
 // host builds the host the form currently describes.
 func (editor *hostEditor) host(id uint32) Host {
+	username := editor.value(fieldUser)
+	if username == "" && editor.protocol == protocolSSH {
+		username = editor.defaultSSHUsername
+	}
 	tags, _ := parseHostTags(editor.value(fieldTags))
 	color, _ := normalizeHostColor(editor.value(fieldColor))
 	host := Host{
@@ -590,7 +599,7 @@ func (editor *hostEditor) host(id uint32) Host {
 		Notes:    editor.value(fieldNotes),
 		Icon:     editor.icon,
 		Address:  editor.value(fieldAddress),
-		User:     editor.value(fieldUser),
+		User:     username,
 		Protocol: editor.protocol,
 		Encoding: editor.encoding,
 	}
@@ -612,6 +621,7 @@ func (editor *hostEditor) host(id uint32) Host {
 	if hostAsksBackspace(editor.protocol, editor.terminal) {
 		host.Backspace = editor.backspace
 	}
+	host.EnterCRLF = editor.protocol.hasEnterKeyChoice() && editor.enterCRLF
 	if editor.protocol == protocolVNC || editor.protocol == protocolRDP {
 		host.ViaSSH, host.Clipboard, host.Chromeless = editor.viaSSH, editor.clipboard, editor.chromeless
 	}
@@ -704,6 +714,7 @@ func (editor *hostEditor) host(id uint32) Host {
 // reset clears every field back to defaults for a fresh dialog session.
 func (editor *hostEditor) reset() {
 	editor.loadWSL(Host{})
+	editor.defaultSSHUsername = ""
 	editor.form = hostFormScroll{}
 	editor.notes = text.Editor{}
 	editor.color = text.Editor{}
@@ -744,6 +755,7 @@ func (editor *hostEditor) reset() {
 	editor.etPort.Insert(strconv.Itoa(defaultETPort))
 	editor.protocol, editor.terminal, editor.flow = protocolSSH, terminalSSH, serial.FlowNone
 	editor.backspace = backspaceDEL
+	editor.enterCRLF = false
 	editor.viaSSH, editor.clipboard, editor.console, editor.noAudio, editor.microphone, editor.allMonitors, editor.chromeless = false, false, false, false, false, false, false
 	editor.standardSecurity, editor.tlsOnly, editor.legacyTLS, editor.rawNTLM, editor.noH264 = false, false, false, false, false
 	editor.colorDepth, editor.desktopEncoding, editor.effects = 0, desktop.EncodingAuto, desktop.DefaultEffects()
