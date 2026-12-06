@@ -117,19 +117,23 @@ func modelIDs(discover func(context.Context, command) ([]string, error)) func(co
 // Metadata mode uses the same plugin/hook/MCP isolation as an ordinary scoped
 // session, but installs no Motty MCP endpoint and sends no user message.
 func modelSessionSettings(ctx context.Context, kind string, c command) (command, error) {
-	var plugins []string
+	var plugins []foreignServer
 	var err error
 	if kind == store.KindClaudeCLI {
 		plugins, err = foreignMCP(ctx, kind, c, c.dir)
 	} else {
-		plugins, err = foreignQoderPlugins(ctx, c, c.dir)
+		var ids []string
+		ids, err = foreignQoderPlugins(ctx, c, c.dir)
+		for _, id := range ids {
+			plugins = append(plugins, foreignServer{Name: id})
+		}
 	}
 	if err != nil {
 		return c, err
 	}
 	disabled := make(map[string]bool)
-	for _, id := range plugins {
-		disabled[id] = false
+	for _, plugin := range plugins {
+		disabled[plugin.Name] = false
 	}
 	settings, err := writePrivate(c.dir, "settings.json", map[string]any{"disableAllHooks": true, "enabledPlugins": disabled})
 	if err != nil {

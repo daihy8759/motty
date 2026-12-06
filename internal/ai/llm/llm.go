@@ -148,16 +148,28 @@ type Usage struct {
 	// not reported.
 	CacheReadTokens  int
 	CacheWriteTokens int
+	// ContextWindow is the context window of the model in tokens, when the
+	// provider reports it with the usage (Codex's app-server does). It is a
+	// property of the model, not of the request: zero means not reported.
+	ContextWindow int
 }
 
-// Add returns the sum of u and o.
+// Add returns the sum of u and o. The context window is not a count to add up:
+// the larger of the two reported values is kept.
 func (u Usage) Add(o Usage) Usage {
 	return Usage{
 		InputTokens:      u.InputTokens + o.InputTokens,
 		OutputTokens:     u.OutputTokens + o.OutputTokens,
 		CacheReadTokens:  u.CacheReadTokens + o.CacheReadTokens,
 		CacheWriteTokens: u.CacheWriteTokens + o.CacheWriteTokens,
+		ContextWindow:    max(u.ContextWindow, o.ContextWindow),
 	}
+}
+
+// Reported says whether the provider reported any token counts. A usage that
+// carries only a context window reports none.
+func (u Usage) Reported() bool {
+	return u.InputTokens > 0 || u.OutputTokens > 0 || u.CacheReadTokens > 0 || u.CacheWriteTokens > 0
 }
 
 // Event is one streamed item. Exactly one EventDone or EventError terminates

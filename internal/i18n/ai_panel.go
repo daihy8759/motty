@@ -37,23 +37,48 @@ type AIPanelMessages struct {
 	RenameSubmit      string
 	RenameRequired    string
 
-	UsageFmt                string
-	UsageTotalFmt           string
-	UsageCachedFmt          string
-	RunWaiting              string
-	RunWaitingLong          string
-	RunAnswering            string
-	RunToolFmt              string
-	RunApproval             string
-	RunStopping             string
-	RunCompleted            string
-	RunStopped              string
-	RunElapsedFmt           string
-	RunTotalTimeFmt         string
-	RunUsageFmt             string
-	RunUsageUnknown         string
-	RunUsageIncomplete      string
-	RunUsageConversationFmt string
+	UsageFmt       string
+	UsageTotalFmt  string
+	UsageCachedFmt string
+	// Context is the assistant's context-window indicator and the card it opens.
+	ContextTitle              string
+	ContextPillFmt            string // takes the used / maximum context text, for the chip's accessible name
+	ContextHint               string
+	ContextDetails            string
+	ContextDetailsHide        string
+	ContextWindowUnknown      string
+	ContextEstimated          string
+	ContextMeasured           string
+	ContextBreakdownEstimated string
+	ContextSystem             string
+	ContextMessages           string
+	ContextTools              string
+	ContextImages             string
+	ContextSession            string
+	ContextSessionTotalFmt    string // takes the session's compact token count
+	ContextInputFmt           string
+	ContextOutputFmt          string
+	ContextCacheHitFmt        string // takes the integer percentage
+	ContextRequests           string
+	ContextRequestsEmpty      string
+	ContextRequestFmt         string // takes the request number
+	ContextRequestInOutFmt    string
+	ContextRequestContextFmt  string
+	ContextRequestCacheFmt    string // takes the integer percentage
+	RunWaiting                string
+	RunWaitingLong            string
+	RunAnswering              string
+	RunToolFmt                string
+	RunApproval               string
+	RunStopping               string
+	RunCompleted              string
+	RunStopped                string
+	RunElapsedFmt             string
+	RunTotalTimeFmt           string
+	RunUsageFmt               string
+	RunUsageUnknown           string
+	RunUsageIncomplete        string
+	RunUsageConversationFmt   string
 
 	ModeAsk   string
 	ModeAgent string

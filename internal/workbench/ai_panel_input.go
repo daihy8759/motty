@@ -103,6 +103,7 @@ type aiBody struct {
 	setup, list                              ui.Box
 	approvalDetails                          ui.Box
 	box, modelChip, scopeChip, reasoningChip ui.Box
+	contextChip                              ui.Box
 }
 
 // aiPrepareBottom measures what the declaration of the bottom needs to know
@@ -133,21 +134,28 @@ func (state *State) aiPrepareBottom(canvas *gfx.Canvas, width float32) (boxHeigh
 	return height
 }
 
-// aiComposerRowMinWidth accounts for the chips' minimum sizes, fixed buttons,
-// padding and gaps. Extra options move above the action row when it cannot fit.
+// aiComposerRowMinWidth is the width the action row needs for every chip to show
+// in full: its padding, the mode pill, the model chip, the context chip and the
+// fixed buttons, with the gaps between them. Extra options move above the row
+// when it cannot hold them all.
 func (state *State) aiComposerRowMinWidth(canvas *gfx.Canvas) float32 {
 	ai, m := &state.ai, state.messages.AIPanel
 	_, hasModel := state.aiModelText()
-	_, _, hasReasoning := state.aiCurrentModelReasoning()
-	if !hasModel || !hasReasoning && ai.mode == agent.ModeAsk {
+	if !hasModel || canvas == nil {
 		return 0
 	}
+	_, _, hasReasoning := state.aiCurrentModelReasoning()
 	mode := m.ModeAsk
 	if ai.mode != agent.ModeAsk {
 		mode = m.ModeAgent
 	}
-	width := float32(24+3*5+20) + 2*aiSendSize + canvas.TextWidthWeight(mode, metrics.FontSizeS, gfx.WeightMedium)
-	width += 56 + 5 // model chip
+	// The row's padding, the mode pill, attach and Send, and the gaps between
+	// the items that are always there.
+	width := float32(24+2*aiSendSize+2*10+3*5) + canvas.TextWidthWeight(mode, metrics.FontSizeS, gfx.WeightMedium)
+	// The model chip: its padding, icon, label and chevron.
+	width += float32(2*9+13+12+2+2*5+5) + canvas.TextWidthWeight(ai.modelName, metrics.FontSizeS, gfx.WeightMedium)
+	// The context chip: its padding, bar and counts.
+	width += float32(2*9+aiContextBarWidth+6+5) + state.aiContextPillReserve(canvas)
 	if hasReasoning {
 		width += 50 + 5
 	}
@@ -287,6 +295,9 @@ func (state *State) declareAIComposerRow(c ui.C, body *aiBody) {
 				body.scopeChip = state.declareAIAutoScopeChip(c)
 			}
 			ui.Spacer(c)
+			if hasModel {
+				body.contextChip = state.declareAIContextChip(c)
+			}
 		})
 	}
 	ui.Row(c).Height(aiSendSize+8).PadSides(0, 12, 6, 12).Gap(5).Items(ui.Center).Children(func() {
@@ -301,6 +312,9 @@ func (state *State) declareAIComposerRow(c ui.C, body *aiBody) {
 			}
 		}
 		ui.Spacer(c)
+		if hasModel && !wrap {
+			body.contextChip = state.declareAIContextChip(c)
+		}
 		state.declareAIAttachButton(c)
 		if ai.mode == agent.ModeAgent {
 			state.declareAIUploadButton(c)
@@ -955,4 +969,6 @@ func (state *State) aiChooseModel(providerIndex, n int) {
 	}
 	state.ai.modelProvider, state.ai.modelName = provider.id, model
 	state.ai.modelPinned = true
+	// A window another model reported says nothing about this one.
+	state.ai.contextWindow, state.ai.contextWindowModel = 0, ""
 }

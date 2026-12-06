@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log"
 	"motty/internal/ai/gate"
 	"motty/internal/ai/llm"
 	"motty/internal/ai/mcp"
@@ -171,20 +172,35 @@ func (p *provider) RunSession(parent context.Context, req llm.Request, call func
 	if err != nil {
 		return err
 	}
+	probeStart := time.Now()
 	if err = probe(ctx, p.kind, &c); err != nil {
 		return err
+	}
+	if p.kind == store.KindCodexCLI {
+		log.Printf("motty: codex capability probe in %s", time.Since(probeStart).Round(time.Millisecond))
+		// The managed app-server streams deltas and ends a turn with its own
+		// completion frame. A build without that protocol falls back below.
+		if err := runCodexSession(ctx, p.kind, c, req, call, emit); err == nil {
+			return nil
+		} else if !errors.Is(err, errCodexUnsupported) {
+			return err
+		}
 	}
 	dir, err := os.MkdirTemp("", "motty-cli-")
 	if err != nil {
 		return errors.New("cli: runtime_directory_failed")
 	}
 	defer os.RemoveAll(dir)
-	var extra []string
+	var extra []foreignServer
 	switch p.kind {
 	case store.KindCodexCLI, store.KindOpenCodeCLI, store.KindClaudeCLI:
 		extra, err = foreignMCP(ctx, p.kind, c, dir)
 	case store.KindQoderCLI:
-		extra, err = foreignQoderPlugins(ctx, c, dir)
+		var ids []string
+		ids, err = foreignQoderPlugins(ctx, c, dir)
+		for _, id := range ids {
+			extra = append(extra, foreignServer{Name: id})
+		}
 	}
 	if err != nil {
 		return err
@@ -215,6 +231,12 @@ func (p *provider) RunSession(parent context.Context, req llm.Request, call func
 		<-stopped
 	}()
 	endpoint := "http://" + listener.Addr().(*net.TCPAddr).String() + mcp.Path
+	if p.kind == store.KindCodexCLI {
+		// The one-off process replays the conversation once, but only this
+		// turn's pictures travel with it; older screenshots are stale. Trim
+		// before the builder writes them.
+		req = codexFallbackRequest(req)
+	}
 	base := c
 	c, err = buildCommand(p.kind, c, req, dir, endpoint, token, extra, serverName)
 	if err != nil {

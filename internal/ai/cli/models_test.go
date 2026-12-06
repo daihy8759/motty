@@ -60,7 +60,7 @@ func TestModelDiscoveryHelper(t *testing.T) {
 		}
 		return
 	}
-	if kind == store.KindCodexCLI && !slices.Contains(args, `mcp_servers={"foreign.server"={enabled=false}}`) {
+	if kind == store.KindCodexCLI && !slices.Contains(args, `mcp_servers={"foreign.server"={command="motty-disabled",enabled=false}}`) {
 		os.Exit(6)
 	}
 	if mode == "sleep" {

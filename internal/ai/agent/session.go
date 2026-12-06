@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"motty/internal/ai/contextsize"
 	"motty/internal/ai/gate"
 	"motty/internal/ai/llm"
 	"motty/internal/ai/tools"
@@ -52,6 +53,22 @@ func runSession(parent context.Context, cfg Config, provider SessionProvider, ms
 	var protocolErr error
 	steps, refused := 0, 0
 	inflight := false
+	started := time.Now()
+	parts := contextsize.Breakdown(req)
+	requestUsage := func() []RequestUsage {
+		if !done {
+			return nil
+		}
+		context := usage.InputTokens
+		estimated := false
+		if context <= 0 {
+			context, estimated = parts.Total(), true
+		}
+		return []RequestUsage{{
+			Step: steps + 1, Usage: usage, ContextTokens: context, ContextEstimated: estimated,
+			ContextParts: parts, Duration: time.Since(started),
+		}}
+	}
 	callback := func(callCtx context.Context, call llm.ToolCall) gate.Result {
 		if !toolMu.TryLock() {
 			return gate.Result{Text: "another tool is running. Review its result before requesting another tool.", IsError: true}
@@ -176,10 +193,20 @@ func runSession(parent context.Context, cfg Config, provider SessionProvider, ms
 		err = errors.New("agent: native stream ended without completion")
 	}
 	if err != nil {
-		emit(Event{Kind: EventError, Text: err.Error(), Step: steps + 1, Usage: usage})
+		context, estimated := usage.InputTokens, false
+		if context <= 0 {
+			context, estimated = parts.Total(), true
+		}
+		emit(Event{Kind: EventError, Text: err.Error(), Step: steps + 1, Usage: usage,
+			ContextTokens: context, ContextEstimated: estimated, ContextParts: parts, ContextWindow: usage.ContextWindow, Requests: requestUsage()})
 		return newMsgs(), err
 	}
 	msgs = append(msgs, llm.Message{Role: llm.RoleAssistant, Text: text.String()})
-	emit(Event{Kind: EventDone, Step: steps + 1, Usage: usage})
+	context, estimated := usage.InputTokens, false
+	if context <= 0 {
+		context, estimated = parts.Total(), true
+	}
+	emit(Event{Kind: EventDone, Step: steps + 1, Usage: usage,
+		ContextTokens: context, ContextEstimated: estimated, ContextParts: parts, ContextWindow: usage.ContextWindow, Requests: requestUsage()})
 	return newMsgs(), nil
 }

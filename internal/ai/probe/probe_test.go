@@ -179,22 +179,28 @@ func (s mockCodexSession) RunSession(ctx context.Context, req llm.Request, _ fun
 // TestProbeCodexModel checks that a native request needs a reply.
 func TestProbeCodexModel(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		reply string
-		err   error
-		want  Status
+		name      string
+		reasoning string
+		reply     string
+		err       error
+		want      Status
 	}{
-		{name: "reply", reply: "OK", want: StatusSuccess},
+		{name: "reply", reasoning: "thinking", reply: "OK", want: StatusSuccess},
+		{name: "reasoning only", reasoning: "thinking", want: StatusSuccess},
 		{name: "no reply", want: StatusFailed},
-		{name: "failed after reply", reply: "OK", err: errors.New("CLI failed"), want: StatusSuccess},
+		{name: "failed after reply", reasoning: "thinking", reply: "OK", err: errors.New("CLI failed"), want: StatusSuccess},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			client := &mockCodexSession{run: func(_ context.Context, req llm.Request, emit func(llm.Event)) error {
 				if req.Model != "selected-model" || len(req.Tools) != 0 || len(req.Messages) != 1 {
 					t.Fatalf("unexpected Codex probe request: %+v", req)
 				}
-				emit(llm.Event{Kind: llm.EventReasoning, Text: "thinking"})
-				emit(llm.Event{Kind: llm.EventText, Text: tc.reply})
+				if tc.reasoning != "" {
+					emit(llm.Event{Kind: llm.EventReasoning, Text: tc.reasoning})
+				}
+				if tc.reply != "" {
+					emit(llm.Event{Kind: llm.EventText, Text: tc.reply})
+				}
 				return tc.err
 			}}
 			res := ProbeModel(context.Background(), store.Provider{Kind: store.KindCodexCLI}, "selected-model", client, 0)

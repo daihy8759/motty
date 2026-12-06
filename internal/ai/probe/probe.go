@@ -248,7 +248,9 @@ func probeCodexModel(ctx context.Context, modelName string, client llm.Provider,
 	}, func(context.Context, llm.ToolCall) gate.Result {
 		return gate.Result{Text: "tools are disabled for model probes", IsError: true}
 	}, func(event llm.Event) {
-		if firstReply.IsZero() && event.Kind == llm.EventText && strings.TrimSpace(event.Text) != "" {
+		// The app-server path streams prose and reasoning deltas; either is the
+		// first thing the user would see. The exec path stays text-only.
+		if firstReply.IsZero() && (event.Kind == llm.EventText || event.Kind == llm.EventReasoning) && strings.TrimSpace(event.Text) != "" {
 			firstReply = time.Now()
 			cancel()
 		}

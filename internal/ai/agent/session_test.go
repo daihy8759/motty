@@ -83,6 +83,30 @@ func TestNativeSessionFailureKeepsToolPairButNotFalseFinal(t *testing.T) {
 	}
 }
 
+func TestNativeSessionReportsOneRequestWithItsContext(t *testing.T) {
+	cfg := newCfg(&fakeProvider{}, &fakeBackend{}, true)
+	cfg.Provider = &nativeTestProvider{run: func(ctx context.Context, r llm.Request, invoke func(context.Context, llm.ToolCall) gate.Result, emit func(llm.Event)) error {
+		emit(text("finished"))
+		emit(done(320, 12))
+		return nil
+	}}
+	var doneEvent Event
+	if _, err := Run(t.Context(), cfg, nil, "hello", func(event Event) {
+		if event.Kind == EventDone {
+			doneEvent = event
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(doneEvent.Requests) != 1 {
+		t.Fatalf("requests = %+v", doneEvent.Requests)
+	}
+	request := doneEvent.Requests[0]
+	if request.Usage.InputTokens != 320 || request.ContextTokens != 320 || request.ContextEstimated {
+		t.Fatalf("request = %+v", request)
+	}
+}
+
 func TestNativeSessionAskEscalationNeverExecutes(t *testing.T) {
 	b := &fakeBackend{}
 	cfg := newCfg(&fakeProvider{}, b, true)
@@ -244,5 +268,25 @@ func TestNativeAskCanQueryNotesButCannotEdit(t *testing.T) {
 				t.Fatal("native query did not reach backend")
 			}
 		})
+	}
+}
+
+func TestNativeSessionReportsTheContextWindowTheProviderGives(t *testing.T) {
+	cfg := newCfg(&fakeProvider{}, &fakeBackend{}, true)
+	cfg.Provider = &nativeTestProvider{run: func(_ context.Context, _ llm.Request, _ func(context.Context, llm.ToolCall) gate.Result, emit func(llm.Event)) error {
+		emit(text("finished"))
+		emit(llm.Event{Kind: llm.EventDone, Usage: llm.Usage{InputTokens: 320, OutputTokens: 12, ContextWindow: 272_000}})
+		return nil
+	}}
+	var doneEvent Event
+	if _, err := Run(t.Context(), cfg, nil, "hello", func(event Event) {
+		if event.Kind == EventDone {
+			doneEvent = event
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if doneEvent.ContextWindow != 272_000 || doneEvent.Usage.ContextWindow != 272_000 {
+		t.Fatalf("window = %d, usage = %+v", doneEvent.ContextWindow, doneEvent.Usage)
 	}
 }

@@ -28,29 +28,32 @@ import (
 var aiPanelHits = tree.Feature("ai-panel")
 
 var (
-	hitAIToggle        = tree.ID(aiPanelHits, "ai-toggle")
-	hitAIClose         = tree.ID(aiPanelHits, "ai-close")
-	hitAINew           = tree.ID(aiPanelHits, "ai-new")
-	hitAIHistory       = tree.ID(aiPanelHits, "ai-history")
-	hitAIMode          = tree.ID(aiPanelHits, "ai-mode")
-	hitAISetup         = tree.ID(aiPanelHits, "ai-setup")
-	hitAISend          = tree.ID(aiPanelHits, "ai-send")
-	hitAIInput         = tree.ID(aiPanelHits, "ai-input")
-	hitAIConfirm       = tree.ID(aiPanelHits, "ai-confirm")
-	hitAIApprove       = tree.ID(aiPanelHits, "ai-approve")
-	hitAIDecline       = tree.ID(aiPanelHits, "ai-decline")
-	hitAIApprovalCopy  = tree.ID(aiPanelHits, "ai-approval-copy")
-	hitAIApprovalSize  = tree.ID(aiPanelHits, "ai-approval-expand")
-	hitAIToEnd         = tree.ID(aiPanelHits, "ai-to-end")
-	hitAIMessageBar    = tree.ID(aiPanelHits, "ai-message-scroll-bar")
-	hitAIHistoryBar    = tree.ID(aiPanelHits, "ai-history-scroll-bar")
-	hitAIDrawerDismiss = tree.ID(aiPanelHits, "ai-drawer-dismiss")
-	hitAIModelChip     = tree.ID(aiPanelHits, "ai-model-chip")
-	hitAIDivider       = tree.ID(aiPanelHits, "ai-divider")
-	hitAIComposerGrip  = tree.ID(aiPanelHits, "ai-composer-grip")
-	hitAIAutoScope     = tree.ID(aiPanelHits, "ai-auto-scope")
-	hitAIReasoningChip = tree.ID(aiPanelHits, "ai-reasoning-chip")
-	hitAIRunStatus     = tree.ID(aiPanelHits, "ai-run-status")
+	hitAIToggle          = tree.ID(aiPanelHits, "ai-toggle")
+	hitAIClose           = tree.ID(aiPanelHits, "ai-close")
+	hitAINew             = tree.ID(aiPanelHits, "ai-new")
+	hitAIHistory         = tree.ID(aiPanelHits, "ai-history")
+	hitAIMode            = tree.ID(aiPanelHits, "ai-mode")
+	hitAISetup           = tree.ID(aiPanelHits, "ai-setup")
+	hitAISend            = tree.ID(aiPanelHits, "ai-send")
+	hitAIInput           = tree.ID(aiPanelHits, "ai-input")
+	hitAIConfirm         = tree.ID(aiPanelHits, "ai-confirm")
+	hitAIApprove         = tree.ID(aiPanelHits, "ai-approve")
+	hitAIDecline         = tree.ID(aiPanelHits, "ai-decline")
+	hitAIApprovalCopy    = tree.ID(aiPanelHits, "ai-approval-copy")
+	hitAIApprovalSize    = tree.ID(aiPanelHits, "ai-approval-expand")
+	hitAIToEnd           = tree.ID(aiPanelHits, "ai-to-end")
+	hitAIMessageBar      = tree.ID(aiPanelHits, "ai-message-scroll-bar")
+	hitAIHistoryBar      = tree.ID(aiPanelHits, "ai-history-scroll-bar")
+	hitAIDrawerDismiss   = tree.ID(aiPanelHits, "ai-drawer-dismiss")
+	hitAIModelChip       = tree.ID(aiPanelHits, "ai-model-chip")
+	hitAIDivider         = tree.ID(aiPanelHits, "ai-divider")
+	hitAIComposerGrip    = tree.ID(aiPanelHits, "ai-composer-grip")
+	hitAIAutoScope       = tree.ID(aiPanelHits, "ai-auto-scope")
+	hitAIReasoningChip   = tree.ID(aiPanelHits, "ai-reasoning-chip")
+	hitAIRunStatus       = tree.ID(aiPanelHits, "ai-run-status")
+	hitAIContext         = tree.ID(aiPanelHits, "ai-context")
+	hitAIContextDetails  = tree.ID(aiPanelHits, "ai-context-details")
+	hitAIContextRequests = tree.ID(aiPanelHits, "ai-context-requests")
 )
 
 const (
@@ -420,6 +423,11 @@ type aiPanel struct {
 	modelMenu   bool
 	menusShown  bool
 	approvalLay aiApprovalLayout
+	// contextOpen is the context card hanging off the composer's context pill;
+	// contextDetails and contextRequests are its two disclosure rows.
+	contextOpen     bool
+	contextDetails  bool
+	contextRequests bool
 
 	// mode is how the workbench page placed the panel in its last paint, and
 	// declared whether it declared it at all.
@@ -606,6 +614,7 @@ func (state *State) setAIPanelOpen(open bool) {
 		ai.panel.history = false
 		ai.panel.modelMenu = false
 		ai.panel.autoMenu = false
+		ai.panel.contextOpen = false
 		ai.panel.clearAITextSelection()
 	}
 	state.aiPanelSync()
@@ -668,6 +677,7 @@ func (state *State) aiPanelReset() {
 	panel.followSuppressed, panel.restoreMessage = false, false
 	panel.history = false
 	panel.copied = ""
+	panel.contextOpen = false
 	panel.clearAITextSelection()
 }
 
@@ -703,6 +713,7 @@ func (state *State) aiPanelClick(id gfx.ID) bool {
 			panel.targetOpen = !panel.targetOpen
 			panel.modelMenu = false
 			panel.autoMenu = false
+			panel.contextOpen = false
 		}
 	case id == hitAITargetDismiss:
 		panel.targetOpen = false
@@ -738,17 +749,30 @@ func (state *State) aiPanelClick(id gfx.ID) bool {
 		panel.targetOpen = false
 		panel.autoMenu = false
 		panel.reasoningMenu = false
+		panel.contextOpen = false
 		panel.modelMenu = !panel.modelMenu
 	case id == hitAIAutoScope:
 		panel.targetOpen = false
 		panel.modelMenu = false
 		panel.reasoningMenu = false
+		panel.contextOpen = false
 		panel.autoMenu = !panel.autoMenu
 	case id == hitAIReasoningChip:
 		panel.targetOpen = false
 		panel.modelMenu = false
 		panel.autoMenu = false
+		panel.contextOpen = false
 		panel.reasoningMenu = !panel.reasoningMenu
+	case id == hitAIContext:
+		panel.targetOpen = false
+		panel.modelMenu = false
+		panel.autoMenu = false
+		panel.reasoningMenu = false
+		panel.contextOpen = !panel.contextOpen
+	case id == hitAIContextDetails:
+		panel.contextDetails = !panel.contextDetails
+	case id == hitAIContextRequests:
+		panel.contextRequests = !panel.contextRequests
 	case id == hitAISend:
 		if ai.run != nil {
 			state.aiStop()
@@ -1272,6 +1296,10 @@ func (state *State) aiPanelKeyGesture(event gfx.KeyEvent) (gfx.EventResult, bool
 	}
 	if event.Target.Scope() == hitAIExamples && (event.Key == gfx.KeyEnter || event.Key == gfx.KeySpace) && !event.Repeat {
 		return gfx.EventResult{Focus: hitAIInput, Repaint: true}, true
+	}
+	if panel.contextOpen && event.Key == gfx.KeyEscape && !event.Repeat {
+		panel.contextOpen = false
+		return gfx.EventResult{Handled: true, Repaint: true}, true
 	}
 	// Up and Down on the closed approval chip open its menu, as they always
 	// have. The page menu takes the keyboard itself, so the first row is

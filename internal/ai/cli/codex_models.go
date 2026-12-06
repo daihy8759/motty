@@ -9,7 +9,6 @@ import (
 	"motty/internal/ai/store"
 	"os"
 	"os/exec"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -34,8 +33,8 @@ func codexModels(parent context.Context, c command) ([]llm.ModelInfo, error) {
 	}
 	overrides := append([]string{}, codexControls...)
 	entries := make([]string, 0, len(foreign))
-	for _, name := range foreign {
-		entries = append(entries, strconv.Quote(name)+"={enabled=false}")
+	for _, server := range foreign {
+		entries = append(entries, server.codexDisabledOverride())
 	}
 	overrides = append(overrides, "mcp_servers={"+strings.Join(entries, ",")+"}")
 	args := withOverrides(append(append([]string{}, c.args...), "app-server", "--listen", "stdio://"), overrides)

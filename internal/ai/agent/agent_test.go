@@ -686,6 +686,59 @@ func TestRunSumsCacheUsageAcrossTurns(t *testing.T) {
 	}
 }
 
+func TestRunReportsEachRequestsUsageAndContext(t *testing.T) {
+	p := &fakeProvider{turns: []turn{
+		{events: []llm.Event{call("c1", tools.NameTerminalExec, lsArgs), done(40, 6)}},
+		{events: []llm.Event{text("done"), done(70, 4)}},
+	}}
+	var events []Event
+	if _, err := Run(context.Background(), newCfg(p, &fakeBackend{}, true), nil, "go", func(event Event) {
+		events = append(events, event)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var tool *Event
+	var doneEvent *Event
+	for index := range events {
+		switch events[index].Kind {
+		case EventToolStart:
+			tool = &events[index]
+		case EventDone:
+			doneEvent = &events[index]
+		}
+	}
+	if tool == nil || len(tool.Requests) != 1 || tool.Requests[0].Usage.InputTokens != 40 || tool.ContextTokens != 40 {
+		t.Fatalf("first turn context = %+v", tool)
+	}
+	if doneEvent == nil || len(doneEvent.Requests) != 2 {
+		t.Fatalf("final requests = %+v", doneEvent)
+	}
+	if got := doneEvent.Requests[1]; got.Step != 2 || got.Usage.InputTokens != 70 || got.ContextTokens != 70 || got.ContextEstimated {
+		t.Fatalf("second request = %+v", got)
+	}
+	if doneEvent.ContextTokens != 70 {
+		t.Fatalf("latest context = %d, want 70", doneEvent.ContextTokens)
+	}
+}
+
+func TestRunEstimatesContextWhenProviderReportsNoUsage(t *testing.T) {
+	p := &fakeProvider{turns: []turn{{events: []llm.Event{text("done"), done(0, 0)}}}}
+	var doneEvent Event
+	if _, err := Run(context.Background(), newCfg(p, &fakeBackend{}, true), nil, "go", func(event Event) {
+		if event.Kind == EventDone {
+			doneEvent = event
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if doneEvent.ContextTokens <= 0 || !doneEvent.ContextEstimated || doneEvent.ContextParts.Total() != doneEvent.ContextTokens {
+		t.Fatalf("estimated context = %+v", doneEvent)
+	}
+	if len(doneEvent.Requests) != 1 || !doneEvent.Requests[0].ContextEstimated {
+		t.Fatalf("request estimate = %+v", doneEvent.Requests)
+	}
+}
+
 // A turn with no prose and no tool calls used to end as if the model had
 // answered; the panel showed an empty bubble and nothing else.
 func TestEmptyAnswerIsAnError(t *testing.T) {
@@ -863,5 +916,53 @@ func TestGeminiThoughtSignatureReachesTheNextTurn(t *testing.T) {
 	if len(msgs) != 4 || len(msgs[1].ToolCalls) != 1 ||
 		string(msgs[1].ToolCalls[0].ExtraContent) != `{"google":{"thought_signature":"`+signature+`"}}` {
 		t.Fatalf("history lost the signature: %+v", msgs)
+	}
+}
+
+func TestRunReportsTheContextWindowTheProviderGives(t *testing.T) {
+	withWindow := func(in, out int) llm.Event {
+		return llm.Event{Kind: llm.EventDone, Usage: llm.Usage{InputTokens: in, OutputTokens: out, ContextWindow: 272_000}}
+	}
+	p := &fakeProvider{turns: []turn{
+		{events: []llm.Event{call("c1", tools.NameTerminalExec, lsArgs), withWindow(40, 6)}},
+		{events: []llm.Event{text("finished"), withWindow(20, 4)}},
+	}}
+	events, emit := collect()
+	if _, err := Run(context.Background(), newCfg(p, &fakeBackend{}, true), nil, "inspect", emit); err != nil {
+		t.Fatal(err)
+	}
+	afterUsage := false
+	for _, event := range *events {
+		switch event.Kind {
+		case EventText, EventReasoning:
+			// Deltas stream before a turn's usage is known.
+			if event.ContextWindow != 0 {
+				t.Fatalf("%v delta carried a window: %+v", event.Kind, event)
+			}
+		default:
+			afterUsage = true
+			if event.ContextWindow != 272_000 {
+				t.Fatalf("%v event window = %d, want 272000", event.Kind, event.ContextWindow)
+			}
+		}
+	}
+	if !afterUsage {
+		t.Fatal("no event after a turn's usage")
+	}
+	last := (*events)[len(*events)-1]
+	if last.Kind != EventDone || last.Usage.ContextWindow != 272_000 {
+		t.Fatalf("last %+v", last)
+	}
+}
+
+func TestRunKeepsNoWindowWhenTheProviderReportsNone(t *testing.T) {
+	p := &fakeProvider{turns: []turn{{events: []llm.Event{text("hello"), done(3, 2)}}}}
+	events, emit := collect()
+	if _, err := Run(context.Background(), newCfg(p, &fakeBackend{}, true), nil, "hi", emit); err != nil {
+		t.Fatal(err)
+	}
+	last := (*events)[len(*events)-1]
+	if last.ContextWindow != 0 || last.Usage.ContextWindow != 0 {
+		t.Fatalf("invented a window: %+v", last)
 	}
 }

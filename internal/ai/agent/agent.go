@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"motty/internal/ai/contextsize"
 	"motty/internal/ai/gate"
 	"motty/internal/ai/llm"
 	"motty/internal/ai/tools"
@@ -51,9 +52,37 @@ type Event struct {
 	Step            int // 1-based model turn the event belongs to
 	Usage           llm.Usage
 	UsageIncomplete bool
+	// ContextTokens is the prompt size of the most recent model turn, not the
+	// sum across turns. ContextEstimated says the provider reported no input
+	// count and the value comes from the local text estimate.
+	ContextTokens    int
+	ContextEstimated bool
+	// ContextParts is the local breakdown of the prompt estimate, filled even
+	// when the provider reports a measured ContextTokens total.
+	ContextParts contextsize.Parts
+	// ContextWindow is the context window of the model in tokens as the
+	// provider reported it with the usage, or 0 when it reported none.
+	ContextWindow int
 	// StopReason is why the provider ended the turn EventDone reports, such as
 	// "stop", "length" or "tool_calls".
 	StopReason string
+	// Requests describes the model turns completed during this run so far. It
+	// accompanies every event after the first turn and is what the details view
+	// lists per request.
+	Requests []RequestUsage
+}
+
+// RequestUsage is one completed model turn: what it cost, how much context it
+// occupied, and how long the provider took to answer. Usage is that turn's
+// accounting, not the run's total.
+type RequestUsage struct {
+	Step             int
+	Usage            llm.Usage
+	ContextTokens    int
+	ContextEstimated bool
+	ContextParts     contextsize.Parts
+	Duration         time.Duration
+	StopReason       string
 }
 
 // Config configures one Run.
@@ -288,11 +317,23 @@ func Run(ctx context.Context, cfg Config, history []llm.Message, userText string
 	var (
 		usage           llm.Usage
 		usageIncomplete bool
+		requests        []RequestUsage
+		contextTokens   int
+		contextEstimate bool
+		contextParts    contextsize.Parts
+		contextWindow   int
 		nextID          int
 		lastKey         string
 		streak          int
 		toolSteps       int
 	)
+	withContext := func(event Event) Event {
+		event.ContextTokens, event.ContextEstimated = contextTokens, contextEstimate
+		event.ContextParts = contextParts
+		event.ContextWindow = contextWindow
+		event.Requests = append([]RequestUsage(nil), requests...)
+		return event
+	}
 	// What Run returns goes into the conversation's history for later
 	// questions, where a screenshot is long out of date: it keeps the words.
 	newMsgs := func() []llm.Message {
@@ -323,14 +364,27 @@ func Run(ctx context.Context, cfg Config, history []llm.Message, userText string
 		default:
 			req.Tools = specs
 		}
+		started := time.Now()
 		text, calls, thinking, u, stop, err := stream(ctx, cfg.Provider, req, turn, emit)
+		contextParts = contextsize.Breakdown(req)
+		contextTokens, contextEstimate = u.InputTokens, false
+		if contextTokens <= 0 {
+			contextTokens, contextEstimate = contextParts.Total(), true
+		}
+		if u.ContextWindow > 0 {
+			contextWindow = u.ContextWindow
+		}
+		requests = append(requests, RequestUsage{
+			Step: turn, Usage: u, ContextTokens: contextTokens, ContextEstimated: contextEstimate,
+			ContextParts: contextParts, Duration: time.Since(started), StopReason: stop,
+		})
 		usage = usage.Add(u)
-		usageIncomplete = usageIncomplete || u == (llm.Usage{})
+		usageIncomplete = usageIncomplete || !u.Reported()
 		if ctx.Err() != nil {
 			return newMsgs(), ctx.Err()
 		}
 		if err != nil {
-			emit(Event{Kind: EventError, Text: err.Error(), Step: turn, Usage: usage, UsageIncomplete: usageIncomplete})
+			emit(withContext(Event{Kind: EventError, Text: err.Error(), Step: turn, Usage: usage, UsageIncomplete: usageIncomplete}))
 			return newMsgs(), err
 		}
 		if cfg.Mode != ModeAgent {
@@ -343,7 +397,7 @@ func Run(ctx context.Context, cfg Config, history []llm.Message, userText string
 				}
 			}
 			if escalation != nil && !final && offered[tools.NameRequestAgentMode] {
-				emit(Event{Kind: EventAgentModeRequest, Call: *escalation, Step: turn, Usage: usage, UsageIncomplete: usageIncomplete})
+				emit(withContext(Event{Kind: EventAgentModeRequest, Call: *escalation, Step: turn, Usage: usage, UsageIncomplete: usageIncomplete}))
 				return newMsgs(), nil
 			}
 			allowed := make([]llm.ToolCall, 0, len(calls))
@@ -354,7 +408,7 @@ func Run(ctx context.Context, cfg Config, history []llm.Message, userText string
 				}
 				if strings.TrimSpace(text) == "" {
 					err := fmt.Errorf("agent: the model called %q, which this mode does not offer", call.Name)
-					emit(Event{Kind: EventError, Text: err.Error(), Step: turn, Usage: usage, UsageIncomplete: usageIncomplete})
+					emit(withContext(Event{Kind: EventError, Text: err.Error(), Step: turn, Usage: usage, UsageIncomplete: usageIncomplete}))
 					return newMsgs(), err
 				}
 			}
@@ -368,7 +422,7 @@ func Run(ctx context.Context, cfg Config, history []llm.Message, userText string
 				if strings.TrimSpace(text) != "" {
 					msgs = append(msgs, llm.Message{Role: llm.RoleAssistant, Text: text, Thinking: thinking})
 				}
-				msgs = appendSteers(msgs, steers, emit, turn, usage, usageIncomplete)
+				msgs = appendSteers(msgs, steers, emit, turn, usage, usageIncomplete, contextTokens, contextEstimate, contextParts, contextWindow)
 				safe = len(msgs)
 				continue
 			}
@@ -378,16 +432,16 @@ func Run(ctx context.Context, cfg Config, history []llm.Message, userText string
 			// arrived: report that as the truncation it is.
 			if strings.TrimSpace(text) == "" {
 				if llm.StopsAtLimit(stop) {
-					emit(Event{Kind: EventDone, Step: turn, Usage: usage, StopReason: stop, UsageIncomplete: usageIncomplete})
+					emit(withContext(Event{Kind: EventDone, Step: turn, Usage: usage, StopReason: stop, UsageIncomplete: usageIncomplete}))
 					return newMsgs(), nil
 				}
 				err := errors.New("agent: the model returned an empty answer")
-				emit(Event{Kind: EventError, Text: err.Error(), Step: turn, Usage: usage, UsageIncomplete: usageIncomplete})
+				emit(withContext(Event{Kind: EventError, Text: err.Error(), Step: turn, Usage: usage, UsageIncomplete: usageIncomplete}))
 				return newMsgs(), err
 			}
 			msgs = append(msgs, llm.Message{Role: llm.RoleAssistant, Text: text, Thinking: thinking})
 			safe = len(msgs)
-			emit(Event{Kind: EventDone, Step: turn, Usage: usage, StopReason: stop, UsageIncomplete: usageIncomplete})
+			emit(withContext(Event{Kind: EventDone, Step: turn, Usage: usage, StopReason: stop, UsageIncomplete: usageIncomplete}))
 			return newMsgs(), nil
 		}
 		toolSteps++
@@ -418,12 +472,12 @@ func Run(ctx context.Context, cfg Config, history []llm.Message, userText string
 		for index, call := range calls {
 			var res gate.Result
 			if index == 0 {
-				emit(Event{Kind: EventToolStart, Call: call, Step: turn, Usage: usage, UsageIncomplete: usageIncomplete})
+				emit(withContext(Event{Kind: EventToolStart, Call: call, Step: turn, Usage: usage, UsageIncomplete: usageIncomplete}))
 				res = runTool(ctx, cfg, offered, call)
 				if ctx.Err() != nil {
 					return newMsgs(), ctx.Err()
 				}
-				emit(Event{Kind: EventToolDone, Call: call, Result: res, Step: turn, Usage: usage, UsageIncomplete: usageIncomplete})
+				emit(withContext(Event{Kind: EventToolDone, Call: call, Result: res, Step: turn, Usage: usage, UsageIncomplete: usageIncomplete}))
 				key := call.Name + "\x00" + call.Arguments
 				switch {
 				case !res.IsError:
@@ -455,13 +509,13 @@ func Run(ctx context.Context, cfg Config, history []llm.Message, userText string
 		safe = len(msgs)
 		if stuck {
 			err := fmt.Errorf("agent: the model repeated the same failing call %d times", stuckLimit)
-			emit(Event{Kind: EventError, Text: err.Error(), Step: turn, Usage: usage, UsageIncomplete: usageIncomplete})
+			emit(withContext(Event{Kind: EventError, Text: err.Error(), Step: turn, Usage: usage, UsageIncomplete: usageIncomplete}))
 			return newMsgs(), err
 		}
 		// The round is complete, so the next request is the place to read what
 		// the user interjected while the tools ran.
 		if steers := takeSteers(cfg); len(steers) > 0 {
-			msgs = appendSteers(msgs, steers, emit, turn, usage, usageIncomplete)
+			msgs = appendSteers(msgs, steers, emit, turn, usage, usageIncomplete, contextTokens, contextEstimate, contextParts, contextWindow)
 			safe = len(msgs)
 		}
 	}
@@ -477,10 +531,11 @@ func takeSteers(cfg Config) []string {
 
 // appendSteers puts each interjection into the conversation as a user message
 // and reports it, so the caller can show it where the model will read it.
-func appendSteers(msgs []llm.Message, steers []string, emit func(Event), turn int, usage llm.Usage, incomplete bool) []llm.Message {
+func appendSteers(msgs []llm.Message, steers []string, emit func(Event), turn int, usage llm.Usage, incomplete bool, contextTokens int, contextEstimated bool, contextParts contextsize.Parts, contextWindow int) []llm.Message {
 	for _, text := range steers {
 		msgs = append(msgs, llm.Message{Role: llm.RoleUser, Text: text})
-		emit(Event{Kind: EventSteer, Text: text, Step: turn, Usage: usage, UsageIncomplete: incomplete})
+		emit(Event{Kind: EventSteer, Text: text, Step: turn, Usage: usage, UsageIncomplete: incomplete,
+			ContextTokens: contextTokens, ContextEstimated: contextEstimated, ContextParts: contextParts, ContextWindow: contextWindow})
 	}
 	return msgs
 }

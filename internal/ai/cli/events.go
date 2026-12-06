@@ -53,8 +53,9 @@ func (p *parser) line(line []byte) ([]llm.Event, error) {
 		IsError bool   `json:"is_error"`
 		Result  string `json:"result"`
 		Usage   struct {
-			Input  int `json:"input_tokens"`
-			Output int `json:"output_tokens"`
+			Input       int `json:"input_tokens"`
+			CachedInput int `json:"cached_input_tokens"`
+			Output      int `json:"output_tokens"`
 			// Pi reports the same counts under its own names.
 			PiInput  int `json:"input"`
 			PiOutput int `json:"output"`
@@ -168,7 +169,11 @@ func (p *parser) line(line []byte) ([]llm.Event, error) {
 			}
 		case "turn.completed":
 			p.done = true
-			p.usage = llm.Usage{InputTokens: v.Usage.Input, OutputTokens: v.Usage.Output}
+			p.usage = llm.Usage{
+				InputTokens:     v.Usage.Input,
+				OutputTokens:    v.Usage.Output,
+				CacheReadTokens: max(0, min(v.Usage.CachedInput, v.Usage.Input)),
+			}
 		}
 	case "opencode-cli":
 		switch v.Type {

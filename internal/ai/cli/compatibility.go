@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -30,6 +32,87 @@ type capabilityCheck struct {
 	env      []string
 	isolate  bool
 	validate func([]byte) checkFailure
+}
+
+// probeCache remembers the first three capability checks keyed by the binary
+// and its file identity. Version, help and feature probes are pure reads of the
+// installed program, so an unchanged file may reuse their answer. The foreign
+// MCP discovery is deliberately not cached: a changed user config must never
+// leave a server enabled behind Motty's back.
+type probeCache struct {
+	mu      sync.Mutex
+	entries map[string]*probeEntry
+}
+
+type probeEntry struct {
+	done  chan struct{}
+	value probeValue
+	err   error
+}
+
+type probeValue struct {
+	version string
+	flavor  string
+}
+
+var capabilityCache probeCache
+
+// claim returns a cached value, or the entry the caller must fill. ready
+// reports whether the returned entry is already complete.
+func (c *probeCache) claim(key string) (entry *probeEntry, cached, owner bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries == nil {
+		c.entries = make(map[string]*probeEntry)
+	}
+	if existing, ok := c.entries[key]; ok {
+		select {
+		case <-existing.done:
+			return existing, true, false
+		default:
+			return existing, false, false
+		}
+	}
+	entry = &probeEntry{done: make(chan struct{})}
+	c.entries[key] = entry
+	return entry, false, true
+}
+
+// settle publishes the result. Only a success is kept: a transient failure
+// (a locked binary, a killed probe) must not stick until the file changes.
+func (c *probeCache) settle(key string, entry *probeEntry, value probeValue, err error) {
+	c.mu.Lock()
+	entry.value, entry.err = value, err
+	if err != nil && c.entries[key] == entry {
+		delete(c.entries, key)
+	}
+	close(entry.done)
+	c.mu.Unlock()
+}
+
+// reset forgets every answer; tests that run one binary with different
+// fixtures use it so a cached profile cannot leak between cases.
+func (c *probeCache) reset() {
+	c.mu.Lock()
+	c.entries = nil
+	c.mu.Unlock()
+}
+
+// binaryKey identifies the program, the launcher arguments that select it, and
+// the files that are actually running. A rebuild, upgrade, replaced shim or
+// different node script changes it and invalidates every cached answer.
+func binaryKey(c command) string {
+	parts := []string{c.program}
+	for _, arg := range c.args {
+		parts = append(parts, arg)
+		if info, err := os.Stat(arg); err == nil && !info.IsDir() {
+			parts = append(parts, info.ModTime().UTC().Format(time.RFC3339Nano), strconv.FormatInt(info.Size(), 10))
+		}
+	}
+	if info, err := os.Stat(c.program); err == nil {
+		parts = append(parts, info.ModTime().UTC().Format(time.RFC3339Nano), strconv.FormatInt(info.Size(), 10))
+	}
+	return strings.Join(parts, "|")
 }
 
 type checkFailure struct{ reason, detail string }
@@ -95,8 +178,41 @@ func probe(ctx context.Context, kind string, c *command) error {
 }
 
 func probeAdapter(ctx context.Context, a adapter, c *command) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
+	// Version, help and feature checks read the installed binary only. Reusing
+	// them for an unchanged file removes three cold starts from every request.
+	key := a.program + "|" + binaryKey(*c)
+	entry, cached, owner := capabilityCache.claim(key)
+	if cached {
+		if entry.err != nil {
+			return entry.err
+		}
+		c.version, c.flavor = entry.value.version, entry.value.flavor
+		return nil
+	}
+	if !owner {
+		// Another request is probing this same binary: share its answer.
+		select {
+		case <-entry.done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		if entry.err != nil {
+			return entry.err
+		}
+		c.version, c.flavor = entry.value.version, entry.value.flavor
+		return nil
+	}
+	value, err := probeUncached(ctx, a, c)
+	capabilityCache.settle(key, entry, value, err)
+	return err
+}
+
+func probeUncached(ctx context.Context, a adapter, c *command) (probeValue, error) {
 	run := func(runCtx context.Context, args, env []string, limit int) ([]byte, error) {
 		check := *c
 		check.args = append(append([]string{}, c.args...), args...)
@@ -112,7 +228,7 @@ func probeAdapter(ctx context.Context, a adapter, c *command) error {
 	rawVersion, err := run(versionCtx, versionArgs, nil, 64<<10)
 	stopVersion()
 	if ctx.Err() != nil {
-		return ctx.Err()
+		return probeValue{}, ctx.Err()
 	}
 	// Version is diagnostic metadata, not an admission check. Unrecognized
 	// banners and unavailable version commands do not bypass capability checks.
@@ -126,17 +242,17 @@ func probeAdapter(ctx context.Context, a adapter, c *command) error {
 	raw, err := run(ctx, helpArgs, nil, 2<<20)
 	if err != nil {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return probeValue{}, ctx.Err()
 		}
-		return compatibilityFailure(a.program, *c, strings.Join(helpArgs, " "), "unavailable", "")
+		return probeValue{}, compatibilityFailure(a.program, *c, strings.Join(helpArgs, " "), "unavailable", "")
 	}
 	flags := helpFlags(raw)
 	if missing := missingFlag(flags, a.required); missing != "" {
 		if a.alternate == nil {
-			return compatibilityFailure(a.program, *c, strings.Join(helpArgs, " "), "missing_capability", missing)
+			return probeValue{}, compatibilityFailure(a.program, *c, strings.Join(helpArgs, " "), "missing_capability", missing)
 		}
 		if altMissing := missingFlag(flags, a.alternate.required); altMissing != "" {
-			return compatibilityFailure(a.program, *c, strings.Join(helpArgs, " "), "missing_capability", missing)
+			return probeValue{}, compatibilityFailure(a.program, *c, strings.Join(helpArgs, " "), "missing_capability", missing)
 		}
 		a = *a.alternate
 	}
@@ -146,7 +262,7 @@ func probeAdapter(ctx context.Context, a adapter, c *command) error {
 		if check.isolate {
 			home, err := os.MkdirTemp("", "motty-cli-probe-")
 			if err != nil {
-				return errors.New("cli: runtime_directory_failed")
+				return probeValue{}, errors.New("cli: runtime_directory_failed")
 			}
 			defer os.RemoveAll(home)
 			env = append(env, "HOME="+home, "USERPROFILE="+home,
@@ -159,15 +275,15 @@ func probeAdapter(ctx context.Context, a adapter, c *command) error {
 		raw, err := run(ctx, check.args, env, 4<<20)
 		if err != nil {
 			if ctx.Err() != nil {
-				return ctx.Err()
+				return probeValue{}, ctx.Err()
 			}
-			return compatibilityFailure(a.program, *c, check.label, "unavailable", "")
+			return probeValue{}, compatibilityFailure(a.program, *c, check.label, "unavailable", "")
 		}
 		if failure := check.validate(raw); failure.reason != "" {
-			return compatibilityFailure(a.program, *c, check.label, failure.reason, failure.detail)
+			return probeValue{}, compatibilityFailure(a.program, *c, check.label, failure.reason, failure.detail)
 		}
 	}
-	return nil
+	return probeValue{version: c.version, flavor: c.flavor}, nil
 }
 
 // missingFlag reports the first declared capability the help page does not list.

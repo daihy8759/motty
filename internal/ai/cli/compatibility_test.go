@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -23,6 +25,13 @@ func TestProbeCLIHelper(t *testing.T) {
 	raw := os.Getenv("MOTTY_TEST_PROBE")
 	if raw == "" {
 		return
+	}
+	if path := os.Getenv("MOTTY_TEST_PROBE_COUNT"); path != "" {
+		file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+		if err == nil {
+			_, _ = file.WriteString("x")
+			_ = file.Close()
+		}
 	}
 	var fixture probeFixture
 	if json.Unmarshal([]byte(raw), &fixture) != nil {
@@ -84,6 +93,7 @@ func probeCommand(t *testing.T, fixture probeFixture) command {
 
 func probeFixtureError(t *testing.T, kind string, fixture probeFixture) error {
 	t.Helper()
+	capabilityCache.reset()
 	c := probeCommand(t, fixture)
 	return probe(t.Context(), kind, &c)
 }
@@ -179,6 +189,7 @@ func openCodeV2Fixture(agents string) probeFixture {
 }
 
 func TestProbeAcceptsOpenCodeV2ByPrivateServerCapability(t *testing.T) {
+	capabilityCache.reset()
 	c := probeCommand(t, openCodeV2Fixture(openCodeV2AgentRules))
 	if err := probe(t.Context(), "opencode-cli", &c); err != nil {
 		t.Fatalf("capable V2 build rejected: %v", err)
@@ -189,6 +200,7 @@ func TestProbeAcceptsOpenCodeV2ByPrivateServerCapability(t *testing.T) {
 }
 
 func TestProbeKeepsOpenCodeV1ProfileWhenPureIsPresent(t *testing.T) {
+	capabilityCache.reset()
 	fixture := probeFixture{Version: "1.19.5", Help: "--pure --standalone", Config: `{"permission":"deny"}`}
 	c := probeCommand(t, fixture)
 	if err := probe(t.Context(), "opencode-cli", &c); err != nil {
@@ -200,6 +212,7 @@ func TestProbeKeepsOpenCodeV1ProfileWhenPureIsPresent(t *testing.T) {
 }
 
 func TestProbeReadsHelpFromStderr(t *testing.T) {
+	capabilityCache.reset()
 	fixture := probeFixture{Version: "1.19.5", Help: "--pure", Config: `{"permission":"deny"}`, StderrHelp: true}
 	c := probeCommand(t, fixture)
 	if err := probe(t.Context(), "opencode-cli", &c); err != nil {
@@ -354,6 +367,7 @@ func TestVersionMetadataDoesNotGateCapableCLI(t *testing.T) {
 func TestSharedProbeRunsNewAdapterDeclarationsWithoutRuntimeBranches(t *testing.T) {
 	for _, policy := range []string{"deny", "allow"} {
 		t.Run(policy, func(t *testing.T) {
+			capabilityCache.reset()
 			fixture := probeFixture{Extra: map[string]string{"about": "custom-agent 23.4.5", "usage": "--isolated", "policy": policy}}
 			c := probeCommand(t, fixture)
 			a := adapter{
@@ -395,9 +409,125 @@ func TestProbePreservesParentCancellationAndDeadline(t *testing.T) {
 	expired, stop := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
 	defer stop()
 	for _, ctx := range []context.Context{canceled, expired} {
+		capabilityCache.reset()
 		c := probeCommand(t, probeFixture{})
 		if err := probe(ctx, "codex-cli", &c); !errors.Is(err, ctx.Err()) {
 			t.Fatalf("lost parent context error %v: %v", ctx.Err(), err)
 		}
+	}
+}
+
+func cacheProbeCommand(t *testing.T, program, count string) command {
+	t.Helper()
+	fixture := probeFixture{
+		Version:  "codex-cli 0.170.0",
+		Help:     "--ephemeral --json --sandbox",
+		Features: "shell_tool stable false\njs_repl removed false\nhooks stable false",
+	}
+	raw, err := json.Marshal(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return command{
+		program: program,
+		args:    []string{"-test.run=^TestProbeCLIHelper$", "--"},
+		env:     []string{"MOTTY_TEST_PROBE=" + string(raw), "MOTTY_TEST_PROBE_COUNT=" + count},
+		dir:     t.TempDir(),
+	}
+}
+
+func copyTestExecutable(t *testing.T, dst string) {
+	t.Helper()
+	source, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dst, raw, 0o700); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func probeRunCount(t *testing.T, path string) int {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(raw)
+}
+
+func TestCapabilityProbeCacheReusesUnchangedBinary(t *testing.T) {
+	capabilityCache.reset()
+	dir := t.TempDir()
+	program := filepath.Join(dir, "agent")
+	copyTestExecutable(t, program)
+	count := filepath.Join(dir, "count")
+	for range 2 {
+		c := cacheProbeCommand(t, program, count)
+		if err := probe(t.Context(), "codex-cli", &c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if runs := probeRunCount(t, count); runs != 3 {
+		t.Fatalf("probe invocations = %d, want 3 (version, help, features once)", runs)
+	}
+	future := time.Now().Add(time.Hour)
+	if err := os.Chtimes(program, future, future); err != nil {
+		t.Fatal(err)
+	}
+	c := cacheProbeCommand(t, program, count)
+	if err := probe(t.Context(), "codex-cli", &c); err != nil {
+		t.Fatal(err)
+	}
+	if runs := probeRunCount(t, count); runs != 6 {
+		t.Fatalf("probe invocations after mtime change = %d, want 6", runs)
+	}
+}
+
+func TestCapabilityProbeCacheSharesConcurrentProbe(t *testing.T) {
+	capabilityCache.reset()
+	dir := t.TempDir()
+	program := filepath.Join(dir, "agent")
+	copyTestExecutable(t, program)
+	count := filepath.Join(dir, "count")
+	var wg sync.WaitGroup
+	errs := make(chan error, 8)
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			c := cacheProbeCommand(t, program, count)
+			errs <- probe(t.Context(), "codex-cli", &c)
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if runs := probeRunCount(t, count); runs != 3 {
+		t.Fatalf("concurrent probe invocations = %d, want 3", runs)
+	}
+}
+
+func TestCapabilityProbeCacheDoesNotKeepFailures(t *testing.T) {
+	var cache probeCache
+	entry, cached, owner := cache.claim("key")
+	if cached || !owner {
+		t.Fatal("first claim should own a new entry")
+	}
+	cache.settle("key", entry, probeValue{}, errors.New("transient"))
+	_, cached, owner = cache.claim("key")
+	if cached || !owner {
+		t.Fatal("failed probe was cached")
 	}
 }

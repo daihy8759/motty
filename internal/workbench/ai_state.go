@@ -16,6 +16,7 @@ import (
 	"motty/internal/ai/agent"
 	"motty/internal/ai/attach"
 	"motty/internal/ai/cli"
+	"motty/internal/ai/contextsize"
 	"motty/internal/ai/gate"
 	"motty/internal/ai/llm"
 	"motty/internal/ai/reasoning"
@@ -96,6 +97,9 @@ type aiRun struct {
 	// process exits.
 	backend    *aiBackend
 	providerID string
+	// model is the model the request was started with, which stays the
+	// request's model when the conversation's pick changes while it runs.
+	model string
 	// attachments are what the question in flight was sent with, to be saved
 	// with it.
 	attachments []aiAttachmentRef
@@ -211,6 +215,19 @@ type aiState struct {
 	lastUsage  llm.Usage
 	totalUsage llm.Usage
 	lastRun    *aiRunStats
+	// contextTokens is the prompt size of the most recent model turn, measured
+	// from provider usage or estimated locally when it reported none.
+	contextTokens    int
+	contextEstimated bool
+	contextParts     contextsize.Parts
+	// contextRequests lists every completed model turn of this conversation
+	// while the window is open. Saved conversations do not persist it.
+	contextRequests []agent.RequestUsage
+	// contextWindow is the context window a provider reported with its usage
+	// for the model named by contextWindowModel, and 0 when none did. It
+	// replaces the static table's value for that model only.
+	contextWindow      int
+	contextWindowModel string
 	// pendingRun is the request-level state retained after an Ask leg requests
 	// Agent mode. The approval wait and either retry remain one timed request.
 	pendingRun *aiRunStats
@@ -1051,6 +1068,7 @@ func (state *State) aiSendIn(fresh bool) bool {
 	var usageBase llm.Usage
 	if retry && ai.pendingRun != nil {
 		stats = *ai.pendingRun
+		stats.requests = nil // the first leg's requests are already in contextRequests
 		stats.duration = 0
 		stats.phase = aiRunWaitingModel
 		stats.tool = ""
@@ -1058,7 +1076,7 @@ func (state *State) aiSendIn(fresh bool) bool {
 		ai.pendingRun = nil
 	}
 	run := &aiRun{
-		stats: stats, usageBase: usageBase, cancel: cancel, open: -1, providerID: provider.ID,
+		stats: stats, usageBase: usageBase, cancel: cancel, open: -1, providerID: provider.ID, model: model,
 		target: target, extras: extras, references: references, targetKey: targetKey, attachments: refs,
 		backend: backend, steerable: ai.mode == agent.ModeAgent && agent.Steerable(config.Provider),
 		scope: config.Gate.Scope,
@@ -1078,6 +1096,7 @@ func (state *State) aiSendIn(fresh bool) bool {
 	if aiHasAttachments(history, sent) {
 		config.System += attachmentNote
 	}
+	state.aiContextPreview(config, history, sent, images, retry)
 	go func() {
 		defer backend.closeAll()
 		messages, err := agent.Run(ctx, config, history, sent, func(event agent.Event) {
@@ -1149,10 +1168,19 @@ func (state *State) aiEvent(run *aiRun, event agent.Event) {
 	if ai.run != run {
 		return
 	}
-	if event.Usage != (llm.Usage{}) {
+	if event.Usage.Reported() {
 		run.stats.usage = run.usageBase.Add(event.Usage)
 	}
 	run.stats.usageIncomplete = run.stats.usageIncomplete || event.UsageIncomplete
+	if event.ContextTokens > 0 {
+		ai.contextTokens, ai.contextEstimated, ai.contextParts = event.ContextTokens, event.ContextEstimated, event.ContextParts
+	}
+	if event.ContextWindow > 0 {
+		ai.contextWindow, ai.contextWindowModel = event.ContextWindow, run.providerID+"/"+run.model
+	}
+	if len(event.Requests) > 0 {
+		run.stats.requests = append(run.stats.requests[:0], event.Requests...)
+	}
 	appendText := func(kind aiItemKind, delta string) {
 		if run.open >= 0 && run.open < len(ai.items) && ai.items[run.open].kind == kind {
 			item := &ai.items[run.open]
@@ -1336,6 +1364,9 @@ func (state *State) aiFinished(run *aiRun, messages []llm.Message, err error) {
 		}
 	}
 	stats := run.stats
+	if len(stats.requests) > 0 {
+		ai.contextRequests = append(ai.contextRequests, stats.requests...)
+	}
 	if pendingApproval {
 		ai.pendingRun = &stats
 		ai.lastRun = ai.pendingRun
@@ -1511,11 +1542,15 @@ func (state *State) aiNewConversation() {
 // page takes its files, target and model into the conversation it starts.
 func (state *State) aiResetConversation() {
 	ai := &state.ai
+	// The managed Codex process belongs to the conversation that just left.
+	cli.Release(ai.session)
 	ai.items, ai.history, ai.conv, ai.session, ai.notice = nil, nil, 0, "", ""
 	ai.requestNoteReferences = nil
 	ai.approvals = nil
 	ai.autoUpTo = nil // a new conversation starts from the setting
 	ai.lastUsage, ai.totalUsage = llm.Usage{}, llm.Usage{}
+	ai.contextTokens, ai.contextEstimated, ai.contextParts, ai.contextRequests = 0, false, contextsize.Parts{}, nil
+	ai.contextWindow, ai.contextWindowModel = 0, ""
 	ai.lastRun = nil
 	ai.pendingRun = nil
 	state.aiPanelResetMessages()
@@ -1533,6 +1568,7 @@ func (state *State) aiOpenConversation(id int64) {
 		ai.notice = err.Error()
 		return
 	}
+	cli.Release(ai.session)
 	ai.items, ai.history, ai.conv, ai.session = nil, nil, id, ""
 	ai.noteMentions, ai.requestNoteReferences = nil, nil
 	state.aiClearAttachments()
@@ -1549,6 +1585,8 @@ func (state *State) aiOpenConversation(id int64) {
 	ai.retry, ai.answerOnly = false, false
 	state.dropEscalationApprovals()
 	ai.lastUsage, ai.totalUsage = llm.Usage{}, llm.Usage{}
+	ai.contextTokens, ai.contextEstimated, ai.contextParts, ai.contextRequests = 0, false, contextsize.Parts{}, nil
+	ai.contextWindow, ai.contextWindowModel = 0, ""
 	ai.lastRun = nil
 	ai.pendingRun = nil
 	state.aiPanelResetMessages()

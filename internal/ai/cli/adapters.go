@@ -411,11 +411,43 @@ func foreignQoderPlugins(parent context.Context, c command, dir string) ([]strin
 	return ids, nil
 }
 
-func foreignMCP(parent context.Context, kind string, c command, dir string) ([]string, error) {
+// foreignServer is an inherited MCP server that a scoped session must switch
+// off. Codex requires a disabled entry to still carry a transport, so remember
+// how the inherited server would have run.
+type foreignServer struct {
+	Name    string
+	URL     string
+	Command string
+}
+
+// codexDisabledOverride renders the server as a disabled inline table with a
+// transport Codex accepts. A bare {enabled=false} entry is only valid when a
+// lower config layer already defines that server; plugin-provided servers have
+// no such layer, so an empty transport fails the whole config load.
+func (f foreignServer) codexDisabledOverride() string {
+	if f.URL != "" {
+		return strconv.Quote(f.Name) + `={url="http://127.0.0.1:1/",enabled=false}`
+	}
+	command := f.Command
+	if command == "" {
+		command = "motty-disabled"
+	}
+	return strconv.Quote(f.Name) + `={command=` + strconv.Quote(command) + `,enabled=false}`
+}
+
+func foreignNames(servers []foreignServer) []string {
+	names := make([]string, 0, len(servers))
+	for _, server := range servers {
+		names = append(names, server.Name)
+	}
+	return names
+}
+
+func foreignMCP(parent context.Context, kind string, c command, dir string) ([]foreignServer, error) {
 	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
 	c.dir = dir
-	var names []string
+	var servers []foreignServer
 	switch kind {
 	case store.KindClaudeCLI:
 		settings, err := writePrivate(dir, "probe-settings.json", map[string]any{"disableAllHooks": true})
@@ -435,7 +467,7 @@ func foreignMCP(parent context.Context, kind string, c command, dir string) ([]s
 		}
 		for _, plugin := range plugins {
 			if plugin.ID != "" {
-				names = append(names, plugin.ID)
+				servers = append(servers, foreignServer{Name: plugin.ID})
 			}
 		}
 	case store.KindCodexCLI:
@@ -444,15 +476,20 @@ func foreignMCP(parent context.Context, kind string, c command, dir string) ([]s
 		if err != nil {
 			return nil, compatibilityFailure(adapters[kind].program, c, "mcp list --json", "unavailable", "")
 		}
-		var servers []struct {
-			Name string `json:"name"`
+		var listed []struct {
+			Name      string `json:"name"`
+			Transport struct {
+				Type    string `json:"type"`
+				URL     string `json:"url"`
+				Command string `json:"command"`
+			} `json:"transport"`
 		}
-		if json.Unmarshal(raw, &servers) != nil {
+		if json.Unmarshal(raw, &listed) != nil {
 			return nil, compatibilityFailure(adapters[kind].program, c, "mcp list --json", "invalid_output", "")
 		}
-		for _, s := range servers {
+		for _, s := range listed {
 			if s.Name != "" {
-				names = append(names, s.Name)
+				servers = append(servers, foreignServer{Name: s.Name, URL: s.Transport.URL, Command: s.Transport.Command})
 			}
 		}
 	case store.KindOpenCodeCLI:
@@ -468,7 +505,10 @@ func foreignMCP(parent context.Context, kind string, c command, dir string) ([]s
 			if !ok {
 				return nil, compatibilityFailure(adapters[kind].program, c, "debug config", "invalid_output", "")
 			}
-			return names, nil
+			for _, name := range names {
+				servers = append(servers, foreignServer{Name: name})
+			}
+			return servers, nil
 		}
 		c.args = append(c.args, "debug", "config", "--pure")
 		c.env = openCodeEnv(map[string]any{"permission": "deny"})
@@ -483,12 +523,12 @@ func foreignMCP(parent context.Context, kind string, c command, dir string) ([]s
 			return nil, compatibilityFailure(adapters[kind].program, c, "debug config --pure", "invalid_output", "")
 		}
 		for name := range config.MCP {
-			names = append(names, name)
+			servers = append(servers, foreignServer{Name: name})
 		}
 	}
-	return names, nil
+	return servers, nil
 }
-func buildCommand(kind string, c command, req llm.Request, dir, url, token string, foreign []string, server string) (command, error) {
+func buildCommand(kind string, c command, req llm.Request, dir, url, token string, foreign []foreignServer, server string) (command, error) {
 	c.args = append([]string{}, c.args...)
 	c.dir = dir
 	names := make([]string, 0, len(req.Tools))
@@ -504,7 +544,7 @@ func buildCommand(kind string, c command, req llm.Request, dir, url, token strin
 		disabledPlugins := make(map[string]bool)
 		c.env = append(c.env, "ENABLE_TOOL_SEARCH=false", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "DISABLE_AUTOUPDATER=1", "DISABLE_TELEMETRY=1")
 		for _, plugin := range foreign {
-			disabledPlugins[plugin] = false
+			disabledPlugins[plugin.Name] = false
 		}
 		settings, err := writePrivate(dir, "settings.json", map[string]any{"disableAllHooks": true, "enabledPlugins": disabledPlugins})
 		if err != nil {
@@ -530,7 +570,7 @@ func buildCommand(kind string, c command, req llm.Request, dir, url, token strin
 		// server rather than assuming mcp_servers={} replaces the lower table.
 		entries := make([]string, 0, len(foreign)+1)
 		for _, n := range foreign {
-			entries = append(entries, strconv.Quote(n)+"={enabled=false}")
+			entries = append(entries, n.codexDisabledOverride())
 		}
 		entries = append(entries, strconv.Quote(server)+"={url="+strconv.Quote(url)+`,bearer_token_env_var="MOTTY_CLI_TOKEN",required=true,default_tools_approval_mode="approve",enabled_tools=`+jsonString(names)+",tool_timeout_sec=900}")
 		c.args = append(c.args, "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only")
@@ -544,6 +584,12 @@ func buildCommand(kind string, c command, req llm.Request, dir, url, token strin
 		if req.Model != "" && req.Model != "default" {
 			c.args = append(c.args, "--model", req.Model)
 		}
+		// A selected effort must travel with the one-off process; the managed
+		// path sends it on turn/start instead. Keep it before the prompt
+		// placeholder so it cannot be read as prompt text.
+		if effort := codexEffortDecision(req.ReasoningEffort); effort != "" {
+			c.args = append(c.args, "-c", "model_reasoning_effort="+strconv.Quote(effort))
+		}
 		c.args = append(c.args, "-")
 	case store.KindOpenCodeCLI:
 		if c.flavor == openCodeV2 {
@@ -555,10 +601,10 @@ func buildCommand(kind string, c command, req llm.Request, dir, url, token strin
 				server: map[string]any{"type": "remote", "url": url, "headers": map[string]string{"Authorization": "Bearer " + token}, "oauth": false, "codemode": false},
 			}
 			for _, n := range foreign {
-				if n != server {
+				if n.Name != server {
 					// A disabled remote entry needs no credential or inherited
 					// command, and replaces any same-named server in lower config.
-					servers[n] = map[string]any{"type": "remote", "url": "http://127.0.0.1:1/", "disabled": true}
+					servers[n.Name] = map[string]any{"type": "remote", "url": "http://127.0.0.1:1/", "disabled": true}
 				}
 			}
 			config := map[string]any{
@@ -585,7 +631,7 @@ func buildCommand(kind string, c command, req llm.Request, dir, url, token strin
 		}
 		mcps := map[string]any{}
 		for _, n := range foreign {
-			mcps[n] = map[string]any{"enabled": false}
+			mcps[n.Name] = map[string]any{"enabled": false}
 		}
 		mcps[server] = map[string]any{"type": "remote", "url": url, "headers": map[string]string{"Authorization": "Bearer " + token}, "enabled": true, "timeout": 900000}
 		permission := map[string]string{"*": "deny"}
@@ -609,7 +655,7 @@ func buildCommand(kind string, c command, req llm.Request, dir, url, token strin
 	case store.KindQoderCLI:
 		disabledPlugins := make(map[string]bool, len(foreign))
 		for _, id := range foreign {
-			disabledPlugins[id] = false
+			disabledPlugins[id.Name] = false
 		}
 		settings, err := writePrivate(dir, "settings.json", map[string]any{"disableAllHooks": true, "enabledPlugins": disabledPlugins})
 		if err != nil {

@@ -14,6 +14,7 @@ import (
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
 	"motty/assets"
+	"motty/internal/ai/cli"
 	"motty/internal/buildinfo"
 	"motty/internal/datadir"
 	"motty/internal/diag"
@@ -226,6 +227,9 @@ func main() {
 	// fatal exits without running deferred functions; stop the agents here as
 	// well so a failed shutdown does not leave one running.
 	workbench.ShutdownSecurityKeyAgents()
+	// Managed Codex processes belong to a window's conversation; quit stops them
+	// here so none outlives the application.
+	cli.Shutdown()
 	if err != nil {
 		fatal(err)
 	}

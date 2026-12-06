@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"motty/internal/ai/agent"
 	"motty/internal/ai/llm"
 )
 
@@ -28,6 +29,7 @@ type aiRunStats struct {
 	tool            string
 	usage           llm.Usage
 	usageIncomplete bool
+	requests        []agent.RequestUsage
 }
 
 func (state *State) aiRunStatusText() (status, usage string) {
@@ -90,7 +92,7 @@ func (state *State) aiRunStatusText() (status, usage string) {
 		return status, ""
 	}
 	usage = messages.RunUsageUnknown
-	if stats.usage != (llm.Usage{}) {
+	if stats.usage.Reported() {
 		usage = fmt.Sprintf(messages.RunUsageFmt, groupDigits(stats.usage.InputTokens+stats.usage.OutputTokens), groupDigits(stats.usage.InputTokens), groupDigits(stats.usage.OutputTokens))
 		if stats.usage.CacheReadTokens > 0 {
 			usage += fmt.Sprintf(messages.UsageCachedFmt, groupDigits(stats.usage.CacheReadTokens))

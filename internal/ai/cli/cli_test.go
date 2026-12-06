@@ -156,7 +156,7 @@ func TestBuildersNeverPutTokenInArguments(t *testing.T) {
 			t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
 			dir := t.TempDir()
 			req := llm.Request{Model: "default", Tools: []llm.ToolSpec{{Name: "list_sessions", Schema: []byte(`{"type":"object"}`)}}}
-			cmd, err := buildCommand(kind, command{program: "agent"}, req, dir, "http://127.0.0.1:1234/mcp", "PRIVATE_TOKEN_123456789012345678901234", []string{"foreign.server"}, "motty_session")
+			cmd, err := buildCommand(kind, command{program: "agent"}, req, dir, "http://127.0.0.1:1234/mcp", "PRIVATE_TOKEN_123456789012345678901234", []foreignServer{{Name: "foreign.server"}}, "motty_session")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -215,7 +215,7 @@ func TestOpenCodeV2BuilderUsesPrivateServerAndNativeConfig(t *testing.T) {
 	dir := t.TempDir()
 	req := llm.Request{Model: "default", Tools: []llm.ToolSpec{{Name: "list_sessions"}}}
 	cmd, err := buildCommand("opencode-cli", command{program: "agent", flavor: openCodeV2}, req, dir,
-		"http://127.0.0.1:1234/mcp", "PRIVATE_TOKEN_123456789012345678901234", []string{"foreign.server"}, "motty_session")
+		"http://127.0.0.1:1234/mcp", "PRIVATE_TOKEN_123456789012345678901234", []foreignServer{{Name: "foreign.server"}}, "motty_session")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -307,7 +307,7 @@ func TestQoderBuilderScopesMCPAndDisablesPluginsAndHooks(t *testing.T) {
 	dir := t.TempDir()
 	req := llm.Request{Model: "default", Tools: []llm.ToolSpec{{Name: "list_sessions"}}}
 	cmd, err := buildCommand("qoder-cli", command{program: "agent"}, req, dir,
-		"http://127.0.0.1:1234/mcp", "PRIVATE_TOKEN_123456789012345678901234", []string{"acme@market"}, "motty_session")
+		"http://127.0.0.1:1234/mcp", "PRIVATE_TOKEN_123456789012345678901234", []foreignServer{{Name: "acme@market"}}, "motty_session")
 	if err != nil {
 		t.Fatal(err)
 	}
