@@ -465,6 +465,7 @@ type Messages struct {
 	SettingsSSHAgent                       string
 	SettingsSSHAgentDescription            string
 	SettingsSSHAgentUsingFmt               string
+	SettingsSSHAgentMissing                string
 	SettingsSSHAgentSystem                 string
 	SettingsSSHAgentCustom                 string
 	SettingsSSHAgentCustomTitle            string
@@ -484,6 +485,7 @@ type Messages struct {
 	TipSFTPClose                           string
 	TipFiles                               string
 	TipFilesLocal                          string
+	TipFilesDevice                         string
 	SFTPInsertPath                         string
 	MenuCut                                string
 	MenuCopy                               string
@@ -533,6 +535,13 @@ type Messages struct {
 	ShortcutsInvalid                     string
 	ShortcutsAcceptInvalid               string
 	ShortcutsTabNumberInvalid            string
+	ShortcutsGlobalGroup                 string
+	ShortcutGlobalToggle                 string
+	ShortcutGlobalToggleDescription      string
+	ShortcutsGlobalCaptureDescription    string
+	ShortcutsGlobalInvalid               string
+	ShortcutsGlobalUnsupported           string
+	ShortcutsGlobalRegisterFailedFmt     string
 	ShortcutCommandPalette               string
 	ShortcutFind                         string
 	ShortcutFilesPath                    string
@@ -643,6 +652,13 @@ type Messages struct {
 	HostOTPShared           string
 	FieldGroup              string
 	FieldGroupPlaceholder   string
+
+	// HostAgentHintFmt is the SSH agent help icon's tooltip on the host form:
+	// which agent the SSH Agent choice will use, and where it is changed.
+	HostAgentHintFmt     string
+	HostAgentSystemUnset string
+	HostAgentCustom      string
+
 	// Encoding is the remote charset of a connection's shell; see the searchable
 	// picker in the New/Edit Host dialog.
 	FieldEncoding                        string
@@ -712,8 +728,8 @@ type Messages struct {
 	HostTestTimeout                      string
 	DeleteHostTitle                      string
 	DeleteHostDescriptionFmt             string
+	DeleteHostRoutesFmt                  string
 	DeleteHostConfirm                    string
-	HostDeleteBlockedProxyFmt            string
 	HostDeleteBlockedForwardFmt          string
 	HostDeleteBlockedSessionFmt          string
 	HostDeletedFmt                       string
@@ -1368,6 +1384,11 @@ type Messages struct {
 	SFTPMoveDescription         string
 	SFTPMoveDestination         string
 	SFTPMoveSubmit              string
+	SFTPFolderBrowse            string
+	SFTPPickFolderTitle         string
+	SFTPPickFolderUp            string
+	SFTPPickFolderSelect        string
+	SFTPPickFolderEmpty         string
 	SFTPErrMoveRequired         string
 	SFTPErrMoveInvalid          string
 	SFTPErrMoveSame             string
@@ -1457,9 +1478,10 @@ type Messages struct {
 	SFTPDownloadKeepBoth               string
 
 	// Opt-in remote resource monitoring in the terminal info bar.
-	StatsMeasuring   string
-	StatsUnsupported string
-	StatsUnavailable string
+	StatsMeasuring      string
+	StatsUnsupported    string
+	StatsUnavailable    string
+	StatsCommandRefused string
 
 	// Terminal find bar.
 	TerminalFindLabel        string

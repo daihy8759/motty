@@ -342,6 +342,9 @@ type aiPanel struct {
 	paintedHistory             []aiPaintedHistoryRow
 	copySlots                  []aiCopySlot
 	statusLabel                string
+	messageOffset              float32
+	resizeAnchor               int     // 1-based row index anchored across a width resize (0 = none)
+	resizeAnchorFrac           float32 // fraction (0..1) of the anchored row scrolled past the viewport top
 	historyTop                 float32
 	// drawerOpen is the page Drawer's visibility in drawer mode, kept between
 	// paints so its scope and presence stay stable.
@@ -675,6 +678,7 @@ func (state *State) aiPanelReset() {
 	panel.messageList = ui.ListState{}
 	panel.scrollToEnd = true
 	panel.followSuppressed, panel.restoreMessage = false, false
+	panel.resizeAnchor, panel.resizeAnchorFrac = 0, 0
 	panel.history = false
 	panel.copied = ""
 	panel.contextOpen = false
@@ -695,6 +699,7 @@ func (state *State) aiMessagesToEnd() {
 	panel := &state.ai.panel
 	panel.scrollToEnd = true
 	panel.followSuppressed, panel.restoreMessage = false, false
+	panel.resizeAnchor, panel.resizeAnchorFrac = 0, 0
 	if panel.messageScroll != nil {
 		panel.messageScroll.ScrollToEnd()
 	}
@@ -1039,6 +1044,7 @@ func (state *State) dragAIScrollbar(canvas *gfx.Canvas, scroll *ui.ScrollState, 
 		// A held conversation stays where the reader put it: streaming must not
 		// drag it to the end under their hand.
 		panel.followSuppressed = true
+		panel.resizeAnchor, panel.resizeAnchorFrac = 0, 0
 		scroll.Follow(false)
 		return
 	}
@@ -1210,8 +1216,11 @@ func (state *State) aiPanelScrollTo(offset float32) gfx.EventResult {
 	scroll.ScrollTo(min(max(offset, 0), scroll.Max()))
 	if history {
 		panel.historyTop = scroll.Offset
-	} else if scroll.AtEnd() {
-		panel.followSuppressed = false
+	} else {
+		panel.resizeAnchor, panel.resizeAnchorFrac = 0, 0
+		if scroll.AtEnd() {
+			panel.followSuppressed = false
+		}
 	}
 	return gfx.EventResult{Handled: true, Repaint: scroll.Offset != before}
 }
@@ -1234,8 +1243,11 @@ func (state *State) aiPanelScrollbarKey(event gfx.KeyEvent) (gfx.EventResult, bo
 	}
 	if history {
 		panel.historyTop = scroll.Offset
-	} else if scroll.AtEnd() {
-		panel.followSuppressed = false
+	} else {
+		panel.resizeAnchor, panel.resizeAnchorFrac = 0, 0
+		if scroll.AtEnd() {
+			panel.followSuppressed = false
+		}
 	}
 	return gfx.EventResult{Handled: true, Repaint: result.Repaint}, true
 }
@@ -1252,8 +1264,11 @@ func (state *State) aiPanelScrollBy(step float32) gfx.EventResult {
 	scroll.ScrollTo(min(max(before+step, 0), scroll.Max()))
 	if history {
 		panel.historyTop = scroll.Offset
-	} else if scroll.AtEnd() {
-		panel.followSuppressed = false
+	} else {
+		panel.resizeAnchor, panel.resizeAnchorFrac = 0, 0
+		if scroll.AtEnd() {
+			panel.followSuppressed = false
+		}
 	}
 	return gfx.EventResult{Handled: true, Repaint: scroll.Offset != before}
 }

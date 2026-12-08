@@ -39,6 +39,7 @@ type terminalRecording struct {
 	events  []terminalRecordingEvent
 	bytes   int
 	active  bool
+	stopped bool // the user stopped it; a reconnect must not restart it
 	// secret removes a sensitive reply's remote echo from output events. The
 	// screen is written independently, so this only changes what is recorded.
 	secret    secretRedactor
@@ -47,6 +48,16 @@ type terminalRecording struct {
 
 func (recording *terminalRecording) start(now time.Duration) {
 	*recording = terminalRecording{started: now, active: true}
+}
+
+// resume picks a recording a disconnect stopped back up where it left off,
+// keeping the events it already holds. The next events keep arriving from
+// started, so their offsets still line up with the session's clock.
+func (recording *terminalRecording) resume(now time.Duration) {
+	if now < recording.started {
+		recording.started = now
+	}
+	recording.active = true
 }
 
 func (recording *terminalRecording) stop() { recording.active = false }
@@ -70,6 +81,13 @@ func (recording *terminalRecording) finishSecrets(now time.Duration) {
 // resetSecrets forgets held bytes and replies without writing them. A reconnect
 // or a stopped recording must not carry a previous shell's secrets forward.
 func (recording *terminalRecording) resetSecrets() { recording.secret.reset() }
+
+// userStop is the toggle's stop: the user chose to end the recording, so a
+// later reconnect must not pick it back up.
+func (recording *terminalRecording) userStop() {
+	recording.stop()
+	recording.stopped = true
+}
 
 func (recording *terminalRecording) append(now time.Duration, direction terminalRecordingDirection, data []byte) {
 	if !recording.active || len(data) == 0 {
@@ -156,6 +174,29 @@ func replayTerminalRecording(data []byte, apply func(time.Duration, terminalReco
 	return nil
 }
 
+// startAutoRecording begins a recording for a session whose host has AutoRecord
+// set, or resumes one a disconnect stopped, so an automatic reconnect continues
+// the same recording. It does nothing if the user stopped the recording: that
+// decision outlives reconnects.
+func (state *State) startAutoRecording(session *Session) {
+	if session == nil || session.term == nil {
+		return
+	}
+	recording := &session.term.recording
+	if recording.stopped || recording.active {
+		return
+	}
+	if recording.started > 0 || len(recording.events) > 0 {
+		// A recording a disconnect stopped keeps its events; the reconnect
+		// continues it rather than starting over.
+		recording.resume(state.now())
+		return
+	}
+	recording.start(state.now())
+	recording.cols, recording.rows = session.term.screen.Size()
+	recording.wall = state.options.WallNow()
+}
+
 func (state *State) toggleTerminalRecording(session *Session) {
 	if session == nil || session.term == nil || session.term.shell == nil {
 		return
@@ -163,7 +204,7 @@ func (state *State) toggleTerminalRecording(session *Session) {
 	recording := &session.term.recording
 	if recording.active {
 		recording.finishSecrets(state.now())
-		recording.stop()
+		recording.userStop()
 		recording.resetSecrets()
 		state.status = state.messages.RecordingStopped
 		return
