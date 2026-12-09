@@ -52,6 +52,7 @@ type ToolsMessages struct {
 	HighlightTurnOnFmt           string
 	HighlightTurnOffFmt          string
 	HighlightHandleFmt           string
+	HighlightPresetPrompt        string
 	HighlightPresetURL           string
 	HighlightPresetError         string
 	HighlightPresetWarning       string
@@ -533,6 +534,8 @@ type ToolsMessages struct {
 	ErrSerialDevice        string
 	TelnetPlaintext        string
 	SerialOpenedFmt        string
+
+	ADBPreparing string
 
 	ADBDevice            string
 	ADBDevicePlaceholder string
@@ -1368,6 +1371,9 @@ type ToolsMessages struct {
 	OTPSavedFmt                       string
 	OTPRemovedFmt                     string
 	AlgoField                         string
+	StartFolders                      string
+	LocalStartFolder                  string
+	RemoteStartFolder                 string
 	AdvancedOptions                   string
 	TransferField                     string
 	TransferAuto                      string

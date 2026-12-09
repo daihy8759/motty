@@ -49,6 +49,7 @@ type savedState struct {
 	CustomSchemes              []savedCustomScheme     `json:"custom_schemes,omitempty"`
 	IconColor                  string                  `json:"icon_color,omitempty"`
 	TerminalTransparency       int                     `json:"terminal_transparency,omitempty"`
+	TerminalBlur               int                     `json:"terminal_blur,omitempty"`
 	D3D11LowMemoryUploads      bool                    `json:"d3d11_low_memory_uploads,omitempty"`
 	Corners                    string                  `json:"corners,omitempty"`
 	BackgroundOutputAlerts     bool                    `json:"background_output_alerts,omitempty"`
@@ -151,6 +152,7 @@ type savedState struct {
 	TerminalSchemeDark        string       `json:"terminal_scheme_dark,omitempty"`
 	TerminalSchemeLight       string       `json:"terminal_scheme_light,omitempty"`
 	AppearanceFollowTerminal  bool         `json:"appearance_follow_terminal,omitempty"`
+	AnimationsOff             bool         `json:"animations_off,omitempty"`
 	TerminalPadding           string       `json:"terminal_padding,omitempty"`
 	TerminalGutter            string       `json:"terminal_gutter,omitempty"`
 	TerminalIntense           string       `json:"terminal_intense,omitempty"`
@@ -639,6 +641,7 @@ func (state *State) snapshot() savedState {
 		IconColor:                  state.iconColor.saved(),
 		Corners:                    state.cornerStyle.saved(),
 		TerminalTransparency:       int(state.terminalTransparency.Value),
+		TerminalBlur:               int(state.terminalBlur.Value),
 		D3D11LowMemoryUploads:      state.d3d11LowMemoryUploads,
 		BackgroundOutputAlerts:     state.backgroundOutputAlerts,
 		TabOrientation:             state.tabOrientation.String(),
@@ -724,6 +727,7 @@ func (state *State) snapshot() savedState {
 		TerminalSchemeDark:         state.terminalSchemes[appearanceDark],
 		TerminalSchemeLight:        state.terminalSchemes[appearanceLight],
 		AppearanceFollowTerminal:   state.appearanceFollowTerminal,
+		AnimationsOff:              state.animationsOff,
 		TerminalPadding:            state.terminalPad.String(),
 		TerminalGutter:             state.terminalGutter.String(),
 		TerminalIntense:            state.terminalIntense.String(),
@@ -1291,6 +1295,7 @@ func (state *State) restoreLocal(saved savedState) {
 	state.sshBrowser = sshbrowser.ParseFamily(saved.SSHBrowser)
 	state.restoreWindowAppearance(saved)
 	state.terminalTransparency.Value = float32(min(max(saved.TerminalTransparency, 0), 100))
+	state.terminalBlur.Value = float32(min(max(saved.TerminalBlur, 0), 100))
 	state.setTerminalFontSize(float32(saved.TerminalFontSize))
 	state.fonts.family, state.fonts.classic = "", terminalFontFaceFromString(saved.TerminalFontFace) == gfx.MonoClassic
 	if family := strings.TrimSpace(saved.TerminalFontFamily); family != "" && gfx.MonoFamily(family) != gfx.MonoSystem {
@@ -1384,6 +1389,12 @@ func (state *State) restoreShared(saved savedState) {
 	previousPosition, previousSize := state.terminalToolbarPosition, state.terminalToolbarSize
 	previousLatency := state.terminalShowLatency
 	state.toolbars.restore(saved.Toolbars)
+	// Older toolbar layouts have no preference for the navigation button.
+	if state.appNavigation.hide && (saved.Toolbars == nil || !slices.ContainsFunc(saved.Toolbars.Window, func(entry toolbarEntry) bool {
+		return entry.Key == "app-navigation"
+	})) {
+		state.enableNavigationForHiddenSidebar()
+	}
 	state.terminalToolbarPosition = terminalToolbarPositionFromString(saved.TerminalToolbarPosition)
 	state.terminalToolbarSize = terminalToolbarSizeFromString(saved.TerminalToolbarSize)
 	state.toastPlacement = toastPlacementFromString(saved.ToastPlacement)
@@ -1478,6 +1489,7 @@ func (state *State) restoreShared(saved savedState) {
 	state.restoreTerminalLineHeight(saved)
 	state.terminalScrollbarSize = scrollbarSizeFromString(saved.TerminalScrollbarSize)
 	state.appearanceFollowTerminal = saved.AppearanceFollowTerminal
+	state.setAnimationsOff(saved.AnimationsOff)
 	// 迁移早期 PR 的设备本地跟随模式，统一写回可同步的终端配色设置。
 	if saved.Theme == "terminal" {
 		state.appearanceFollowTerminal = true
