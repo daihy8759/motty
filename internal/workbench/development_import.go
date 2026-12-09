@@ -61,6 +61,19 @@ func developmentImportPhase(local map[string][]byte) (string, error) {
 	}
 }
 
+// developmentProfileHasData reports whether the destination holds anything the
+// import would replace. Device settings are not profile data: a build writes its
+// own choices — the close-on-end setting, for one — on the first save, and their
+// presence must not make a fresh profile look used.
+func developmentProfileHasData(entries []configstore.Entry) bool {
+	for _, entry := range entries {
+		if entry.Kind != kindSetting {
+			return true
+		}
+	}
+	return false
+}
+
 func (state *State) offerDevelopmentImport() {
 	source := state.options.DevelopmentSource
 	if !buildinfo.Development || source == nil || state.config == nil || state.saveBlocked ||
@@ -84,7 +97,7 @@ func (state *State) offerDevelopmentImport() {
 		state.showDevelopmentImport(len(state.hosts), true, nil)
 		return
 	}
-	if len(entries) != 0 || len(state.sessions) != 0 || state.sync.configured() ||
+	if developmentProfileHasData(entries) || len(state.sessions) != 0 || state.sync.configured() ||
 		state.secrets.vault != nil && state.secrets.vault.Len() > 0 {
 		return
 	}
@@ -185,7 +198,7 @@ func (state *State) importDevelopmentData() error {
 		return configstore.ErrConflict
 	}
 	state.developmentImport.recordsImported = phase == "records"
-	if phase == "" && (len(current) != 0 || len(state.sessions) != 0 || state.sync.configured() ||
+	if phase == "" && (developmentProfileHasData(current) || len(state.sessions) != 0 || state.sync.configured() ||
 		state.secrets.vault != nil && state.secrets.vault.Len() != 0) {
 		return errors.New(state.messages.DevelopmentImportNotEmpty)
 	}
@@ -199,9 +212,19 @@ func (state *State) importDevelopmentData() error {
 			ExpectedLocal: map[string][]byte{developmentImportKey: nil},
 			Local:         map[string][]byte{developmentImportKey: []byte(`"records"`)},
 		}
+		held := make(map[configstore.Key]bool, len(current))
+		for _, entry := range current {
+			held[configstore.Key{Kind: entry.Kind, ID: entry.ID}] = true
+		}
 		for _, record := range document.Records {
+			key := configstore.Key{Kind: record.Kind, ID: record.ID}
+			if held[key] {
+				// The destination's own setting stays: the import is not how a
+				// fresh profile's defaults get replaced.
+				continue
+			}
 			change.Put = append(change.Put, configstore.Entry{Kind: record.Kind, ID: record.ID, Payload: record.Payload})
-			change.Expected[configstore.Key{Kind: record.Kind, ID: record.ID}] = nil
+			change.Expected[key] = nil
 		}
 		if _, err := state.config.Commit(change); err != nil {
 			return err
