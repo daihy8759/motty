@@ -67,18 +67,21 @@ type AIPanelMessages struct {
 	ContextRequestCacheFmt    string // takes the integer percentage
 	RunWaiting                string
 	RunWaitingLong            string
-	RunAnswering              string
-	RunToolFmt                string
-	RunApproval               string
-	RunStopping               string
-	RunCompleted              string
-	RunStopped                string
-	RunElapsedFmt             string
-	RunTotalTimeFmt           string
-	RunUsageFmt               string
-	RunUsageUnknown           string
-	RunUsageIncomplete        string
-	RunUsageConversationFmt   string
+	// RunAwaitingPassword says a running command is paused on an account password
+	// prompt the user must answer in the terminal.
+	RunAwaitingPassword     string
+	RunAnswering            string
+	RunToolFmt              string
+	RunApproval             string
+	RunStopping             string
+	RunCompleted            string
+	RunStopped              string
+	RunElapsedFmt           string
+	RunTotalTimeFmt         string
+	RunUsageFmt             string
+	RunUsageUnknown         string
+	RunUsageIncomplete      string
+	RunUsageConversationFmt string
 
 	ModeAsk   string
 	ModeAgent string
