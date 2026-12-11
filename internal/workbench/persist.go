@@ -92,6 +92,7 @@ type savedState struct {
 	TerminalFontBold           int                     `json:"terminal_font_bold_weight,omitempty"`
 	TerminalFontFallbacks      []string                `json:"terminal_font_fallbacks,omitempty"`
 	TerminalFind               terminalFindPreferences `json:"terminal_find,omitzero"`
+	TerminalFindHistory        []string                `json:"terminal_find_history,omitempty"`
 	TerminalScrollback         int                     `json:"terminal_scrollback,omitempty"`
 	WorkspaceMaxPanes          int                     `json:"workspace_max_panes,omitempty"`
 	TerminalCursor             string                  `json:"terminal_cursor,omitempty"`
@@ -127,6 +128,7 @@ type savedState struct {
 	TerminalCursorThickness   string       `json:"terminal_cursor_thickness,omitempty"`
 	TerminalCopyOnSelect      bool         `json:"terminal_copy_on_select,omitempty"`
 	TerminalShortcutPriority  bool         `json:"terminal_shortcut_priority,omitempty"`
+	DesktopCommandCtrlOff     bool         `json:"desktop_command_ctrl_off,omitempty"`
 	TerminalWordSeparators    string       `json:"terminal_word_separators,omitempty"`
 	TerminalRightClickPaste   bool         `json:"terminal_right_click_paste,omitempty"`
 	TabTitleMode              tabTitleMode `json:"tab_title_mode,omitempty"`
@@ -155,6 +157,7 @@ type savedState struct {
 	AppearanceFollowTerminal  bool         `json:"appearance_follow_terminal,omitempty"`
 	AnimationsOff             bool         `json:"animations_off,omitempty"`
 	TerminalPadding           string       `json:"terminal_padding,omitempty"`
+	TerminalBottomRows        int          `json:"linux_ssh_bottom_rows,omitempty"` // Keep the original settings key for existing profiles.
 	TerminalGutter            string       `json:"terminal_gutter,omitempty"`
 	OutputLogTimestamp        string       `json:"output_log_timestamp,omitempty"`
 	TerminalIntense           string       `json:"terminal_intense,omitempty"`
@@ -694,6 +697,7 @@ func (state *State) snapshot() savedState {
 		TerminalFontBold:           state.fonts.bold,
 		TerminalFontFallbacks:      slices.Clone(state.fonts.fallbacks),
 		TerminalFind:               state.terminalFindPrefs,
+		TerminalFindHistory:        slices.Clone(state.terminalFindHistory),
 		TerminalScrollback:         state.terminalScrollback,
 		WorkspaceMaxPanes:          state.workspaceMaxPanes,
 		TerminalCursor:             state.terminalCursorStyle.String(),
@@ -704,7 +708,7 @@ func (state *State) snapshot() savedState {
 		ConnectionKeepAliveSeconds: int(state.connectionKeepAlive / time.Second),
 		ConnectionKeepAliveOff:     state.connectionKeepAlive == 0,
 		ConnectionReconnect:        state.connectionReconnect.String(),
-		CloseOnEnd:                 state.closeOnEnd.String(),
+		CloseOnEnd:                 state.closeOnEnd.saved(),
 		RestoreConnect:             state.restoreConnect.String(),
 		ShareConnections:           state.shareConnections.String(),
 		StartupLocal:               state.startupLocal,
@@ -717,6 +721,7 @@ func (state *State) snapshot() savedState {
 		TerminalCursorThickness:    state.terminalCursorThickness.String(),
 		TerminalCopyOnSelect:       state.terminalCopyOnSelect,
 		TerminalShortcutPriority:   state.terminalShortcutPriority,
+		DesktopCommandCtrlOff:      state.desktopCommandCtrlOff,
 		TerminalWordSeparators:     state.terminalWordSeparators,
 		TerminalRightClickPaste:    state.terminalRightClickPaste,
 		TabTitleMode:               state.tabTitleMode,
@@ -738,6 +743,7 @@ func (state *State) snapshot() savedState {
 		AppearanceFollowTerminal:   state.appearanceFollowTerminal,
 		AnimationsOff:              state.animationsOff,
 		TerminalPadding:            state.terminalPad.String(),
+		TerminalBottomRows:         state.terminalBottomRows,
 		TerminalGutter:             state.terminalGutter.String(),
 		OutputLogTimestamp:         string(state.outputLogTimestamp),
 		TerminalIntense:            state.terminalIntense.String(),
@@ -1207,6 +1213,7 @@ func (state *State) restore(saved savedState) {
 // restoreSettings applies the settings and the catalogs of a saved state, and
 // can be called again to replace them.
 func (state *State) restoreSettings(saved savedState) {
+	previousBottomRows := state.terminalBottomRows
 	state.restoreLocal(saved)
 	state.restoreShared(saved)
 	// Restore the global toggle shortcut after both local and shared tables are
@@ -1219,6 +1226,9 @@ func (state *State) restoreSettings(saved savedState) {
 	state.applyTerminalCursorStyle()
 	// restoreShared replaced the hosts: lookups by ID need the new places.
 	state.indexHosts()
+	if previousBottomRows != state.terminalBottomRows {
+		state.fitTerminals()
+	}
 }
 
 // reloadSettings makes this window show the configuration the store now holds,
@@ -1285,6 +1295,7 @@ func (state *State) restoreLocal(saved savedState) {
 	state.setVerticalTabsWidth(saved.VerticalTabsWidth)
 	state.restoreSFTPLocalFavorites(saved.SFTPLocalBookmarks)
 	state.terminalFindPrefs = saved.TerminalFind.normalized()
+	state.terminalFindHistory = cleanFindHistory(saved.TerminalFindHistory)
 	state.localShell = saved.LocalShell
 	state.localStartupCommands = cleanLocalStartupCommands(saved.LocalStartupCommands)
 	state.localShellArgs = cleanLocalShellArgs(saved.LocalShellArgs)
@@ -1453,6 +1464,7 @@ func (state *State) restoreShared(saved savedState) {
 	state.terminalCursorThickness = cursorThicknessFromString(saved.TerminalCursorThickness)
 	state.terminalCopyOnSelect = saved.TerminalCopyOnSelect
 	state.terminalShortcutPriority = saved.TerminalShortcutPriority
+	state.desktopCommandCtrlOff = saved.DesktopCommandCtrlOff
 	state.terminalWordSeparators = saved.TerminalWordSeparators
 	state.terminalWordEditor = *text.NewEditor(saved.TerminalWordSeparators)
 	state.terminalRightClickPaste = saved.TerminalRightClickPaste
@@ -1499,6 +1511,10 @@ func (state *State) restoreShared(saved savedState) {
 		state.refreshApplicationTheme()
 	}
 	state.terminalPad = terminalPadFromString(saved.TerminalPadding)
+	state.terminalBottomRows = 0
+	if slices.Contains(settingsTerminalBottomRows[:], saved.TerminalBottomRows) {
+		state.terminalBottomRows = saved.TerminalBottomRows
+	}
 	state.terminalGutter = terminalGutterFromString(saved.TerminalGutter)
 	state.outputLogTimestamp = outputLogTimeFormat(saved.OutputLogTimestamp)
 	if state.outputLogTimestamp.layout() == "" {

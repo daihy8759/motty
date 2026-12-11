@@ -534,6 +534,15 @@ type Messages struct {
 	ShortcutsReset                       string
 	ShortcutsTerminalPriority            string
 	ShortcutsTerminalPriorityDescription string
+	ShortcutsDesktopCommandCtrl          string
+	ShortcutsDesktopCommandCtrlDesc      string
+	ShortcutsDesktopGroup                string
+	ShortcutsDesktopCommandCtrlCopy      string
+	ShortcutsDesktopCommandCtrlCut       string
+	ShortcutsDesktopCommandCtrlPaste     string
+	ShortcutsDesktopCommandCtrlSelectAll string
+	ShortcutsDesktopCommandCtrlUndo      string
+	ShortcutsDesktopCommandCtrlFind      string
 	ShortcutsClearAll                    string
 	ShortcutsDelete                      string
 	ShortcutsCaptureTitle                string
@@ -1515,6 +1524,12 @@ type Messages struct {
 	TerminalFindClose        string
 	TerminalFindNoMatches    string
 	TerminalFindCountFmt     string
+	TerminalFindMatchCase    string
+	TerminalFindWholeWord    string
+	TerminalFindRegexp       string
+	TerminalFindHistory      string
+	TerminalFindHistoryEmpty string
+	TerminalFindInvalidRegex string
 	FindSettings             TerminalFindSettingsMessages
 	TerminalFindTruncatedFmt string
 
@@ -1546,6 +1561,8 @@ type Messages struct {
 	ConnClose                  string
 	ConnRetry                  string
 	ConnLegacyTLS              string
+	ConnStandardSecurity       string
+	ConnStandardSecurityOnly   string
 	ConnCancelReconnect        string
 	ConnExportLog              string
 	ConnReconnectWaitingFmt    string

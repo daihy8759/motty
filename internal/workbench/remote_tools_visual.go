@@ -399,15 +399,10 @@ func paintRemoteMetricCard(
 	}
 }
 
-// paintRemoteRowCells draws every data column of one visible table row on a
-// single gfx.Canvas pass (0 heap allocations in steady-state paint!).
-func (state *State) paintRemoteRowCells(d *ui.DrawContext) {
+// paintRemoteRowCells draws every data column of table row rowIdx on a single
+// gfx.Canvas pass.
+func (state *State) paintRemoteRowCells(d *ui.DrawContext, rowIdx int) {
 	view := &state.remote
-	if view.rowDrawCur >= len(view.rowDrawRows) {
-		return
-	}
-	rowIdx := view.rowDrawRows[view.rowDrawCur]
-	view.rowDrawCur++
 	if rowIdx < 0 || rowIdx >= len(view.rows) {
 		return
 	}
@@ -667,6 +662,15 @@ func (state *State) paintRemoteSingleCell(
 			return
 		case 3: // Created (muted)
 			paintRemoteCellText(canvas, cell, textVal, gfx.TextStyle{Size: 12, Color: rp.muted}, align, pad)
+			return
+		case 4: // Usage (a badge, so "unused" reads as plainly as "in use")
+			label, fill, fg := m.RemoteUnused, rp.card, rp.muted
+			if record.inUse {
+				label, fill, fg = m.RemoteColInUse, rp.greenSoft, rp.green
+			}
+			paintRemotePill(canvas, cell.X+pad, cell.Y+(cell.Height-20)/2, 20, label,
+				gfx.TextStyle{Size: 11.5, Weight: gfx.WeightMedium, Color: fg},
+				fill, gfx.Color{}, gfx.Color{}, false, max(cell.Width-pad*2, 0))
 			return
 		}
 
@@ -1388,7 +1392,11 @@ func (state *State) declareRemoteRowQuickActions(c ui.C, record *remoteRow, heig
 			iconAct(m.RemoteImageHistory, lucideIcons[iconHistory], rp.muted, hitRemoteImageHistory, false)
 			iconAct(m.RemoteImageTag, lucideIcons[iconTags], rp.muted, hitRemoteImageTag, disabled)
 			iconAct(m.RemoteExport, lucideIcons[iconFileDown], rp.muted, hitRemoteExport, disabled)
-			iconAct(m.RemoteRemove, lucideIcons[iconTrash], rp.red, hitRemoteRemove, disabled)
+			removeLabel := m.RemoteRemove
+			if record.inUse {
+				removeLabel = m.RemoteImageInUseRemove
+			}
+			iconAct(removeLabel, lucideIcons[iconTrash], rp.red, hitRemoteRemove, disabled || record.inUse)
 
 		case remoteVolumes, remoteNetworks:
 			iconAct(m.RemoteRemove, lucideIcons[iconTrash], rp.red, hitRemoteRemove, disabled)

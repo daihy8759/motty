@@ -2113,6 +2113,7 @@ type terminalGeometry struct {
 	area       gfx.Rect
 	left, top  float32 // where cell (0,0) sits
 	cols, rows int
+	bottomGap  float32 // space below the terminal control, in logical pixels
 }
 
 // terminalGeometry lays the terminal out for a window size and cell size.
@@ -2125,16 +2126,29 @@ func terminalLayoutWithInfoBar(size gfx.Size, cellWidth, cellHeight, barHeight f
 }
 
 type terminalChrome struct {
-	top float32
+	top        float32
+	bottomRows int
 }
 
 func terminalLayoutWithChrome(size gfx.Size, cellWidth, cellHeight float32, chrome terminalChrome, pad terminalPadding) terminalGeometry {
-	area := gfx.Rect{
-		Y:      windowBarHeight + chrome.top,
+	return terminalPaneGeometry(gfx.Rect{
+		Y:      windowBarHeight,
 		Width:  size.Width,
-		Height: max(size.Height-windowBarHeight-chrome.top, 0),
-	}
-	return terminalGeometryForArea(area, cellWidth, cellHeight, pad)
+		Height: size.Height - windowBarHeight,
+	}, cellWidth, cellHeight, chrome, pad)
+}
+
+func terminalPaneGeometry(bounds gfx.Rect, cellWidth, cellHeight float32, chrome terminalChrome, pad terminalPadding) terminalGeometry {
+	bounds.Y += chrome.top
+	bounds.Height = max(bounds.Height-chrome.top, 0)
+	grid := terminalGeometryForArea(bounds, cellWidth, cellHeight, pad)
+	// A short split gives up its bottom margin before giving up the last
+	// usable rows. The control and the PTY lose exactly the same space.
+	reserved := min(chrome.bottomRows, max(grid.rows-minTerminalRows, 0))
+	grid.rows -= reserved
+	grid.bottomGap = float32(reserved) * cellHeight
+	grid.area.Height -= grid.bottomGap
+	return grid
 }
 
 // terminalGeometryForArea lays a terminal's cells out in the rectangle it was
@@ -2162,6 +2176,9 @@ func (state *State) terminalChromeForSession(sessionID uint32) (terminalChrome, 
 	finding := !inactive && session.term != nil && session.term.find.open
 	inSplit := state.paneInSplit(sessionID)
 	var chrome terminalChrome
+	if session.HostID == localHostID || (session.hasServer() && session.host.System.IsLinux()) {
+		chrome.bottomRows = state.terminalBottomRows
+	}
 	// Every pane in a split keeps the same top chrome whether it owns focus or
 	// not. The active pane leaves that strip blank, but reserving it here keeps
 	// switching panes from resizing either PTY or clearing a selection. The
@@ -2270,12 +2287,7 @@ func (state *State) terminalWindowLayout(sessionID uint32) terminalGeometry {
 		return terminalLayoutWithChrome(state.viewport, state.cellWidth, state.cellHeight, chrome, pad)
 	}
 	bounds := pixelBounds(state.workspacePixelBoundsFor(workspaceID, state.viewport), fraction)
-	return terminalGeometryForArea(gfx.Rect{
-		X:      bounds.X,
-		Y:      bounds.Y + chrome.top,
-		Width:  bounds.Width,
-		Height: max(bounds.Height-chrome.top, 0),
-	}, state.cellWidth, state.cellHeight, pad)
+	return terminalPaneGeometry(bounds, state.cellWidth, state.cellHeight, chrome, pad)
 }
 
 // fitTerminals gives every session's screen and pty the size the window now
@@ -2679,10 +2691,10 @@ func (t *terminal) scrollPage(key gfx.Key) gfx.EventResult {
 	return gfx.EventResult{Handled: true, Repaint: true}
 }
 
-// noteAcceptedKey remembers a press the terminal consumed when the program will
-// also be sent its release.
+// noteAcceptedKey remembers a press consumed by the application. Its repeat
+// and, for protocols that encode releases, release still belong to that press.
 func (t *terminal) noteAcceptedKey(event gfx.KeyEvent) {
-	if t.keyReleases() && !event.Release && !event.Repeat {
+	if !event.Release && !event.Repeat {
 		if t.acceptedKeys == nil {
 			t.acceptedKeys = make(map[acceptedKey]struct{})
 		}
@@ -2712,6 +2724,16 @@ func (t *terminal) consumeAcceptedKey(event gfx.KeyEvent) bool {
 // line edits: Control chords for a shell, Home and End for a full-screen program.
 func (state *State) terminalKey(session *Session, event gfx.KeyEvent) gfx.EventResult {
 	t := session.term
+	// The find bar closes from the terminal grid too, not only from its own
+	// field: Escape there dismissed the search instead of being typed into the
+	// shell, so a user who clicked back into the terminal still leaves it with
+	// one key, as a search bar does elsewhere. noteAcceptedKey keeps the find
+	// bar's Escape out of a program that asked for key releases: its repeat and
+	// release arrive after the bar closes, and consumeAcceptedKey drops them.
+	if t.find.open && event.Key == gfx.KeyEscape && event.Modifiers == 0 && !event.Release {
+		t.noteAcceptedKey(event)
+		return state.closeTerminalFind(session)
+	}
 	handled := gfx.EventResult{Handled: true}
 	if event.Key == gfx.KeyCapsLock {
 		// Caps Lock is the platform's lock state, not typing: the program gets
