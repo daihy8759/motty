@@ -47,71 +47,72 @@ func (state *State) loginExpectSectionHeight() float32 {
 
 // declareLoginExpectSection lays out the collapsible Expect/Send list in the
 // host dialog. The rules themselves are edited in a dialog of their own.
-func (state *State) declareLoginExpectSection(c ui.C) {
+func (state *State) declareLoginExpectSection() {
 	m, pal := state.messages.LoginExpect, state.pal
 	editor := &state.editor
 	open := editor.loginExpectOpen
-	column := ui.Column(c).Fill()
+	column := ui.Column().Fill()
 	column.Children(func() {
-		header := ui.Row(c).Height(32).FillWidth().PadSides(0, 0, 0, 2).Gap(8).Items(ui.Center).
+		header := ui.Row().Height(32).FillWidth().PadSides(0, 0, 0, 2).Gap(8).Items(ui.Center).
 			Radius(radius.control).Hover(ui.Look{}.Background(pal.surfaceSoft))
 		header.HitWith(hitDialogLoginExpectHeader, m.SectionTitle, gfx.HitOptions{Role: gfx.RoleButton, Expanded: open})
 		if header.Clicked() {
-			c.After(func() { state.clickLoginExpect(hitDialogLoginExpectHeader) })
+			ui.After(func() { state.clickLoginExpect(hitDialogLoginExpectHeader) })
 		}
 		header.Children(func() {
 			chevron := iconChevronRight
 			if open {
 				chevron = iconChevronDown
 			}
-			ui.Icon(c, lucideIcons[chevron]).Size(16, 16).Shrink(0)
-			ui.Text(c, m.SectionTitle).FontSize(metrics.FontSizeM).Weight(gfx.WeightMedium).Color(pal.muted).LineHeight(20)
+			ui.Icon(lucideIcons[chevron]).Size(16, 16).Shrink(0)
+			ui.Text(m.SectionTitle).FontSize(metrics.FontSizeM).Weight(gfx.WeightMedium).Color(pal.muted).LineHeight(20)
 			if count := len(editor.loginExpect.Steps); count > 0 {
-				ui.Textf(c, "%d", count).FontSize(metrics.FontSizeS).Color(pal.muted).LineHeight(20)
+				ui.Textf("%d", count).FontSize(metrics.FontSizeS).Color(pal.muted).LineHeight(20)
 			}
 		})
 		if !open {
 			return
 		}
-		ui.Paragraph(c, m.SectionHint, 2).FontSize(metrics.FontSizeS).Color(pal.muted).LineHeight(15)
-		state.declareDialogCheck(c, hitDialogLoginExpectEnable, m.Enabled, editor.loginExpect.Enabled, 6, 0)
+		ui.Paragraph(m.SectionHint, 2).FontSize(metrics.FontSizeS).Color(pal.muted).LineHeight(15)
+		state.declareDialogCheck(hitDialogLoginExpectEnable, m.Enabled, editor.loginExpect.Enabled, 6, 0)
 		for index := range editor.loginExpect.Steps {
-			state.declareLoginExpectRow(c, index)
+			state.declareLoginExpectRow(index)
 		}
-		add := ui.Button(c, m.Add).Outline().HitWith(hitDialogLoginExpectAdd, m.Add, gfx.HitOptions{Role: gfx.RoleButton})
+		add := ui.Button(m.Add).Outline().HitWith(hitDialogLoginExpectAdd, m.Add, gfx.HitOptions{Role: gfx.RoleButton})
 		if add.Clicked() {
-			c.After(func() { state.clickLoginExpect(hitDialogLoginExpectAdd) })
+			ui.After(func() { state.clickLoginExpect(hitDialogLoginExpectAdd) })
 		}
 	})
 }
 
 // declareLoginExpectRow lays out one saved rule: its summary, then the buttons
 // that move, edit and remove it. The buttons belong to the form's scroll tree.
-func (state *State) declareLoginExpectRow(c ui.C, index int) {
+func (state *State) declareLoginExpectRow(index int) {
 	m, pal := state.messages.LoginExpect, state.pal
-	ui.Row(c.KeyInt(index)).Height(34).Gap(6).Items(ui.Center).Children(func() {
-		ui.Text(c, state.loginExpectStepSummary(index)).FontSize(metrics.FontSizeS).Color(pal.text).Grow(1).LineHeight(18)
+	ui.KeyInt(index)
+	ui.Row().Height(34).Gap(6).Items(ui.Center).Children(func() {
+		ui.Text(state.loginExpectStepSummary(index)).FontSize(metrics.FontSizeS).Color(pal.text).Grow(1).LineHeight(18)
 		upID := hitDialogLoginExpectUpList.At(index)
-		up := ui.Button(c, m.MoveUp).Small().Ghost().Disabled(index == 0).
+		up := ui.Button(m.MoveUp).Small().Ghost().Disabled(index == 0).
 			HitWith(upID, m.MoveUp, gfx.HitOptions{Role: gfx.RoleButton, Disabled: index == 0})
 		if up.Clicked() {
-			c.After(func() { state.clickLoginExpect(upID) })
+			ui.After(func() { state.clickLoginExpect(upID) })
 		}
 		downID := hitDialogLoginExpectDownList.At(index)
-		down := ui.Button(c, m.MoveDown).Small().Ghost().Disabled(index == len(state.editor.loginExpect.Steps)-1).
+		down := ui.Button(m.MoveDown).Small().Ghost().Disabled(index == len(state.editor.loginExpect.Steps)-1).
 			HitWith(downID, m.MoveDown, gfx.HitOptions{Role: gfx.RoleButton, Disabled: index == len(state.editor.loginExpect.Steps)-1})
 		if down.Clicked() {
-			c.After(func() { state.clickLoginExpect(downID) })
+			ui.After(func() { state.clickLoginExpect(downID) })
 		}
 		editID := hitDialogLoginExpectEditList.At(index)
-		edit := ui.Button(c, m.Edit).Small().Outline().HitWith(editID, m.Edit, gfx.HitOptions{Role: gfx.RoleButton})
+		edit := ui.Button(m.Edit).Small().Outline().HitWith(editID, m.Edit, gfx.HitOptions{Role: gfx.RoleButton})
 		if edit.Clicked() {
-			c.After(func() { state.clickLoginExpect(editID) })
+			ui.After(func() { state.clickLoginExpect(editID) })
 		}
 		deleteID := hitDialogLoginExpectDeleteList.At(index)
-		remove := ui.Button(c, m.Delete).Small().Ghost().HitWith(deleteID, m.Delete, gfx.HitOptions{Role: gfx.RoleButton})
+		remove := ui.Button(m.Delete).Small().Ghost().HitWith(deleteID, m.Delete, gfx.HitOptions{Role: gfx.RoleButton})
 		if remove.Clicked() {
-			c.After(func() { state.clickLoginExpect(deleteID) })
+			ui.After(func() { state.clickLoginExpect(deleteID) })
 		}
 	})
 }
@@ -313,31 +314,31 @@ func (state *State) clickLoginExpectStep(id gfx.ID) {
 }
 
 // declareLoginExpectStepDialog declares the editor for one rule.
-func (state *State) declareLoginExpectStepDialog(c ui.C) {
+func (state *State) declareLoginExpectStepDialog() {
 	m := state.messages.LoginExpect
 	editor := &state.loginExpectStep
 	title := m.StepTitleAdd
 	if editor.index >= 0 {
 		title = m.StepTitleEdit
 	}
-	viewport := dialogViewport(c)
-	height := dialogContentHeight(c.Canvas(), *c.Theme(), viewport, 520, "", withError(356, editor.err))
-	dialog := ui.Dialog(c, ui.DialogSpec{
+	viewport := dialogViewport()
+	height := dialogContentHeight(ui.Canvas(), *ui.PageTheme(), viewport, 520, "", withError(356, editor.err))
+	dialog := ui.Dialog(ui.DialogSpec{
 		Title: title, Width: 520, Height: height, Layer: dialogLayer,
 		Scope: dialogScope, DismissID: hitLoginExpectStepDismiss, CloseID: hitLoginExpectStepClose,
 		InitialFocusID: hitLoginExpectStepExpect,
 	})
-	dialog.Body(func() { state.declareLoginExpectStepDialogBody(c) })
+	dialog.Body(state.declareLoginExpectStepDialogBody)
 	dialog.Footer(func() {
-		cancel := dialogButton(c, state.messages.Cancel, components.ButtonSecondary, false)
+		cancel := dialogButton(state.messages.Cancel, components.ButtonSecondary, false)
 		cancel.Hit(hitLoginExpectStepCancel, state.messages.Cancel)
 		if cancel.Clicked() {
-			c.After(func() { state.clickLoginExpectStep(hitLoginExpectStepCancel) })
+			ui.After(func() { state.clickLoginExpectStep(hitLoginExpectStepCancel) })
 		}
-		save := dialogButton(c, m.Save, components.ButtonDefault, false)
+		save := dialogButton(m.Save, components.ButtonDefault, false)
 		save.Hit(hitLoginExpectStepSubmit, m.Save)
 		if save.Clicked() {
-			c.After(func() { state.clickLoginExpectStep(hitLoginExpectStepSubmit) })
+			ui.After(func() { state.clickLoginExpectStep(hitLoginExpectStepSubmit) })
 		}
 	})
 	if dialog.Dismissed() {
@@ -345,20 +346,20 @@ func (state *State) declareLoginExpectStepDialog(c ui.C) {
 	}
 }
 
-func (state *State) declareLoginExpectStepDialogBody(c ui.C) {
+func (state *State) declareLoginExpectStepDialogBody() {
 	m, editor := state.messages.LoginExpect, &state.loginExpectStep
 	var wait, send, timeout, delay ui.Box
-	column := ui.Column(c).Fill().PadSides(2, 4, 0, 4)
+	column := ui.Column().Fill().PadSides(2, 4, 0, 4)
 	column.Children(func() {
-		wait = ui.Slot(c).Height(62).MarginSides(0, 0, 4, 0)
-		send = ui.Slot(c).Height(62).MarginSides(0, 0, 4, 0)
-		timeout = ui.Slot(c).Height(62).MarginSides(0, 0, 4, 0)
-		delay = ui.Slot(c).Height(62).MarginSides(0, 0, 4, 0)
-		state.declareDialogCheck(c, hitLoginExpectStepEnter, m.AppendEnter, editor.appendEnter, 2, 0)
-		state.declareDialogCheck(c, hitLoginExpectStepCommandMode, m.CommandMode, editor.commandMode, 6, 0)
-		state.declareDialogCheck(c, hitLoginExpectStepSensitive, m.Sensitive, editor.sensitive, 6, 0)
+		wait = ui.Slot().Height(62).MarginSides(0, 0, 4, 0)
+		send = ui.Slot().Height(62).MarginSides(0, 0, 4, 0)
+		timeout = ui.Slot().Height(62).MarginSides(0, 0, 4, 0)
+		delay = ui.Slot().Height(62).MarginSides(0, 0, 4, 0)
+		state.declareDialogCheck(hitLoginExpectStepEnter, m.AppendEnter, editor.appendEnter, 2, 0)
+		state.declareDialogCheck(hitLoginExpectStepCommandMode, m.CommandMode, editor.commandMode, 6, 0)
+		state.declareDialogCheck(hitLoginExpectStepSensitive, m.Sensitive, editor.sensitive, 6, 0)
 		if editor.err != "" {
-			ui.Text(c, editor.err).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).
+			ui.Text(editor.err).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).
 				Color(state.pal.danger).LineHeight(18).MarginSides(12, 0, 0, 0)
 		}
 	})
@@ -388,22 +389,22 @@ func (state *State) paintLoginExpectStepField(canvas *gfx.Canvas, id gfx.ID, lab
 
 // declareLoginExpectSecretDialog asks for a sensitive rule's response. The
 // answer is masked, used once, and never written to the state file or the log.
-func (state *State) declareLoginExpectSecretDialog(c ui.C) {
+func (state *State) declareLoginExpectSecretDialog() {
 	m := state.messages.LoginExpect
 	session := state.loginExpectAskSession()
 	if session == nil || session.loginExpectAsk == nil {
 		return
 	}
 	ask := session.loginExpectAsk
-	viewport := dialogViewport(c)
-	height := dialogContentHeight(c.Canvas(), *c.Theme(), viewport, 500, ask.prompt, 84)
-	dialog := ui.Dialog(c, ui.DialogSpec{
+	viewport := dialogViewport()
+	height := dialogContentHeight(ui.Canvas(), *ui.PageTheme(), viewport, 500, ask.prompt, 84)
+	dialog := ui.Dialog(ui.DialogSpec{
 		Title: m.DialogTitle, Description: ask.prompt, Width: 500, Height: height, Layer: dialogLayer,
 		Scope: dialogScope, DismissID: hitLoginExpectDismiss, CloseID: hitLoginExpectClose,
 		InitialFocusID: hitLoginExpectField,
 	})
 	dialog.Body(func() {
-		field := ui.Slot(c).Fill()
+		field := ui.Slot().Fill()
 		field.DrawOver(func(d *ui.DrawContext) {
 			canvas, theme := d.Canvas, *d.Theme
 			content := components.BeginField(canvas, theme, field.Rect()).Paint(m.SendLabel, m.DialogHint, "")
@@ -416,15 +417,15 @@ func (state *State) declareLoginExpectSecretDialog(c ui.C) {
 		})
 	})
 	dialog.Footer(func() {
-		cancel := dialogButton(c, state.messages.Cancel, components.ButtonSecondary, false)
+		cancel := dialogButton(state.messages.Cancel, components.ButtonSecondary, false)
 		cancel.Hit(hitLoginExpectCancel, state.messages.Cancel)
 		if cancel.Clicked() {
-			c.After(func() { state.clickLoginExpectSecret(hitLoginExpectCancel) })
+			ui.After(func() { state.clickLoginExpectSecret(hitLoginExpectCancel) })
 		}
-		submit := dialogButton(c, state.messages.Connect, components.ButtonDefault, false)
+		submit := dialogButton(state.messages.Connect, components.ButtonDefault, false)
 		submit.Hit(hitLoginExpectSubmit, state.messages.Connect)
 		if submit.Clicked() {
-			c.After(func() { state.clickLoginExpectSecret(hitLoginExpectSubmit) })
+			ui.After(func() { state.clickLoginExpectSecret(hitLoginExpectSubmit) })
 		}
 	})
 	if dialog.Dismissed() {

@@ -288,7 +288,7 @@ func (state *State) terminalMenuSplits(session *Session) bool {
 	return ok && len(state.deck.Panes(workspaceID, nil)) > 1
 }
 
-func (state *State) declareTerminalMenu(c ui.C) {
+func (state *State) declareTerminalMenu() {
 	if !state.terminalMenu.open {
 		return
 	}
@@ -311,7 +311,7 @@ func (state *State) declareTerminalMenu(c ui.C) {
 	rows.add(components.ContextMenuItem{ID: hitTerminalMenuCopy, Label: messages.MenuCopy, Mnemonic: "C", Icon: icon(iconCopy), Disabled: !hasSelection})
 	rows.chord(chord(shortcutCopy))
 	rows.add(components.ContextMenuItem{ID: hitTerminalMenuPaste, Label: messages.MenuPaste, Icon: icon(iconPaste), Disabled: !live})
-	rows.chord(chord(shortcutPaste))
+	rows.chord(state.terminalPasteChord())
 	rows.add(components.ContextMenuItem{ID: hitTerminalMenuPasteSelection, Label: messages.MenuPasteSelection, Mnemonic: "E", Icon: icon(iconPaste), Disabled: !live || !hasSelection})
 	rows.add(components.ContextMenuItem{ID: hitTerminalMenuSelectAll, Label: messages.MenuSelectAll, Icon: icon(iconSelectAll)})
 	rows.chord(chord(shortcutSelectAll))
@@ -329,7 +329,7 @@ func (state *State) declareTerminalMenu(c ui.C) {
 			Label: state.encodingToolHint(session),
 			Icon:  icon(iconTerminalEncoding),
 		}, func(sub *ui.MenuItems) {
-			state.declareEncodingSubmenu(c, sub, session)
+			state.declareEncodingSubmenu(sub, session)
 		})
 	}
 	rows.separate()
@@ -340,10 +340,10 @@ func (state *State) declareTerminalMenu(c ui.C) {
 	rows.addSubmenu(components.ContextMenuItem{Label: messages.PaneSplitOtherHost, Icon: icon(iconColumns2)}, func(sub *ui.MenuItems) {
 		sub.RowHeight(contextMenuRow)
 		if sub.Item(messages.PaneSplitHorizontal).Icon(icon(iconColumns2)).Clicked() {
-			c.After(func() { state.splitToOtherHost(layoutcore.Horizontal) })
+			ui.After(func() { state.splitToOtherHost(layoutcore.Horizontal) })
 		}
 		if sub.Item(messages.PaneSplitVertical).Icon(icon(iconRows2)).Clicked() {
-			c.After(func() { state.splitToOtherHost(layoutcore.Vertical) })
+			ui.After(func() { state.splitToOtherHost(layoutcore.Vertical) })
 		}
 	})
 	// A tab of one pane closes as a tab, which this menu does not offer: closing
@@ -390,7 +390,7 @@ func (state *State) declareTerminalMenu(c ui.C) {
 		rows.add(components.ContextMenuItem{ID: hitTerminalMenuDisconnect, Label: messages.MenuDisconnect, Icon: icon(iconPlug)})
 	}
 
-	state.declareRowsMenu(c, &state.terminalMenu.open, state.terminalMenu.at, hitTerminalMenuDismiss, &rows, state.chooseTerminalMenu)
+	state.declareRowsMenu(&state.terminalMenu.open, state.terminalMenu.at, hitTerminalMenuDismiss, &rows, state.chooseTerminalMenu)
 }
 
 // actionIcon is the icon of the menu row of a detected action.
