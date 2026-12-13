@@ -6,11 +6,12 @@ import (
 	"strconv"
 	"strings"
 
+	"motty/internal/serial"
+	"motty/internal/sshconn"
+
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/text"
 	"github.com/vivaui/viva/ui"
-	"motty/internal/serial"
-	"motty/internal/sshconn"
 )
 
 // The protocol part of the host dialog: which way the host is reached, and for
@@ -500,6 +501,8 @@ func (state *State) declareHostAuthenticationChoice(parent ui.Box, rowHeight flo
 			form.authBox = ui.Select(&editor.auth, choices[:count], state.authLabel).Label(label)
 			if form.authBox.Changed() {
 				editor.identityOpen, editor.credentialOpen = false, false
+				// The old method's identity and key do not belong to the new one.
+				editor.identity, editor.credential = "", ""
 				state.dialogError = ""
 				ui.After(func() { state.prefillKeyPassphrase() })
 			}
@@ -510,6 +513,8 @@ func (state *State) declareHostAuthenticationChoice(parent ui.Box, rowHeight flo
 // hostBaudWidth is the width of the common-rate select beside the line field:
 // six digits and the chevron fit.
 const hostBaudWidth = 126
+
+const customSerialBaud = "custom"
 
 // serialLineSeparator splits a line into its rate and frame, as serial.ParseLine
 // does.
@@ -535,14 +540,14 @@ func serialLineBaud(line string) string {
 	return strconv.Itoa(rate)
 }
 
-// baudChoices lists the common rates and, at the end, the rate the line holds
-// when it is not one of them: a select shows its value only among its choices.
+// baudChoices includes the current rate so a custom value stays visible in the
+// select, and ends with the action to edit the line's rate directly.
 func baudChoices(choices []string, current string) []string {
 	choices = append(choices, serialBaudPresets[:]...)
 	if current != "" && !slices.Contains(serialBaudPresets[:], current) {
 		choices = append(choices, current)
 	}
-	return choices
+	return append(choices, customSerialBaud)
 }
 
 // declareHostBaudSelect declares the common baud rates as a page select beside
@@ -552,13 +557,29 @@ func (state *State) declareHostBaudSelect(parent ui.Box, rowHeight float32) {
 	editor, form := &state.editor, &state.editor.form
 	form.baudChoice = serialLineBaud(editor.value(fieldPort))
 	form.baudChoices = baudChoices(form.baudChoices[:0], form.baudChoice)
-	label := state.messages.Tools.FieldBaudRates
+	tools := state.messages.Tools
 	parent.Children(func() {
 		ui.FormField(&form.baudField, "").FillWidth().Height(rowHeight).Children(func() {
-			form.baudBox = ui.Select(&form.baudChoice, form.baudChoices, nil).
-				Label(label).Placeholder("…")
+			form.baudBox = ui.Select(&form.baudChoice, form.baudChoices, func(choice string) string {
+				if choice == customSerialBaud {
+					return tools.FieldCustomBaudRate
+				}
+				return choice
+			}).Label(tools.FieldBaudRates).Placeholder("…")
 			if form.baudBox.Changed() {
-				editor.chooseBaud(form.baudChoice)
+				if form.baudChoice == customSerialBaud {
+					line := editor.port.String()
+					rest := strings.TrimLeftFunc(line, serialLineSeparator)
+					start := len(line) - len(rest)
+					end := strings.IndexFunc(rest, serialLineSeparator)
+					if end < 0 {
+						end = len(rest)
+					}
+					editor.port.SetSelection(text.Range{Start: start, End: start + end})
+					ui.Canvas().RequestFocusOnce(hitDialogPort)
+				} else {
+					editor.chooseBaud(form.baudChoice)
+				}
 				state.dialogError = ""
 			}
 		})

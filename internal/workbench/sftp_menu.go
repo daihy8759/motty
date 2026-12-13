@@ -81,7 +81,7 @@ func sftpMenuAction(id gfx.ID) (gfx.ID, bool) {
 		return hitSFTPCutFiles, true
 	case hitSFTPMenuPasteFiles:
 		return hitSFTPPasteFiles, true
-	case hitSFTPNewFile, hitSFTPNewDirectory, hitSFTPUpload, hitSFTPUploadDirectory, hitSFTPNewLink,
+	case hitSFTPNewFile, hitSFTPNewDirectory, hitSFTPUpload, hitSFTPUploadDirectory, hitSFTPNewLink, hitSFTPSaveLinkAs,
 		hitSFTPCopyName, hitSFTPCopyPath, hitSFTPCopyCurrentPath, hitSFTPProperties, hitSFTPCopyFiles, hitSFTPPasteFiles:
 		return id, true
 	}
@@ -188,6 +188,9 @@ func (state *State) sftpMenuRows(session *Session, view *sftpView) menuRows {
 		if local && validLocalDirectory(view.lfolder.path) {
 			rows.add(components.ContextMenuItem{ID: hitSFTPMenuReveal, Label: messages.Tools.ActionReveal, Icon: icon(iconFolderOpen), Disabled: busy || state.revealBusy})
 		}
+		if !local && !view.approximate && selected.IsLink() {
+			rows.add(components.ContextMenuItem{ID: hitSFTPSaveLinkAs, Label: messages.Tools.LinkSaveAs, Icon: icon(iconCopy), Disabled: busy})
+		}
 		if !local && sftpLinkJumpable(selected) {
 			rows.add(components.ContextMenuItem{ID: hitSFTPMenuGoToLink, Label: messages.Tools.GoToLinkTarget, Icon: icon(iconLink), Disabled: busy})
 		}
@@ -290,7 +293,7 @@ func (state *State) sftpMenuRows(session *Session, view *sftpView) menuRows {
 	if view.extracting {
 		protected := view.compressionProtectsSelection(local)
 		for index := range rows.count {
-			item := &rows.entries[index].item
+			item := &rows.entry(index).item
 			if action, ok := sftpMenuAction(item.ID); ok && view.archiveBlocksAction(action, protected) {
 				item.Disabled = true
 			}

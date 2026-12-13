@@ -272,6 +272,7 @@ type sftpView struct {
 	editorResults         chan editorResult
 	cancelExtract         context.CancelFunc
 	dialogEntry           sftpclient.Entry
+	linkSourcePath        string
 	dialogEntries         []sftpclient.Entry
 	chmodRecursive        bool
 	extractIntoCurrent    bool
@@ -297,6 +298,7 @@ type sftpView struct {
 	keepRenameSelection   bool
 	moveTargetDir         string
 	panelDrag             sftpPanelDrag
+	marquee               sftpMarquee
 	deferredPanelListings [2]func()
 	transfers             []sftpclient.TransferSnapshot
 	refreshAfterTransfers bool
@@ -2265,6 +2267,7 @@ func (state *State) closeSFTPDialog(view *sftpView) {
 	}
 	view.ownership.reset()
 	view.dialog = sftpDialogNone
+	view.linkSourcePath = ""
 	view.dialogEditor, view.dialogEditor2 = text.Editor{}, text.Editor{}
 	view.dialogEntry = sftpclient.Entry{}
 	view.dialogEntries = nil
@@ -3606,6 +3609,16 @@ func (state *State) pumpSFTP(session *Session) {
 					view.detached.refreshDirectoryTreeNode(false, view.path)
 					view.detached.refreshDirectoryTreeNode(false, targetDir)
 				}
+			case sftpclient.OperationReadLink:
+				state.showSFTPSaveLinkAs(view, result)
+			case sftpclient.OperationSaveLinkAs:
+				view.forgetListings()
+				view.status = fmt.Sprintf(state.messages.Tools.LinkCreatedFmt, view.displayFilename(path.Base(result.Path)), view.displayFilename(result.Destination))
+				if path.Dir(result.Path) == view.path {
+					view.reveal = sftpReveal{dir: view.path, name: path.Base(result.Path)}
+					view.refreshStatus = view.status
+					state.listSFTP(view, view.path)
+				}
 			case sftpclient.OperationSymlink:
 				view.forgetListings()
 				view.refreshStatus = fmt.Sprintf(state.messages.Tools.LinkCreatedFmt, path.Base(result.Path), result.Destination)
@@ -4074,7 +4087,9 @@ func (state *State) sftpRowPointer(event gfx.PointerEvent) (gfx.EventResult, boo
 	view.cancelPanelDrag()
 	folder.selectRow(index, 0)
 	if view.local {
-		state.openLocalSelected(view)
+		if !state.doubleClickLocalFile(view, folder.rows[index].entry) {
+			state.openLocalSelected(view)
+		}
 	} else {
 		state.openSelectedSFTP(view)
 	}

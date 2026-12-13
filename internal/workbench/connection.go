@@ -1205,6 +1205,7 @@ func (state *State) finishStartingConnection(session *Session, automatic bool) {
 		state.closeCompletionList()
 		t := session.term
 		t.shell, t.ended, t.live, t.inputSent, t.told = nil, false, false, false, toldNothing
+		t.focusKnown, t.focusReported = false, false
 		t.endedClean = false
 		t.noShellTold = false
 		t.resetFolderSync()
@@ -1230,6 +1231,7 @@ func (state *State) Wake() {
 	// pass ends with it; see pumpBudget.
 	state.pumpOpen = false
 	defer func() { state.pumpOpen = false }()
+	defer state.syncTerminalFocus()
 	state.drainAppLockResults()
 	if state.appAccessBlocked() {
 		// Keep connected programs moving while their screens are concealed. The
@@ -1913,6 +1915,8 @@ func (state *State) closeModal() {
 		state.lockUI.formCount = 0
 		state.lockUI.error = ""
 	}
+	returnToPicker := state.commandPalette.returnToPicker &&
+		(state.modal == modalSnippetDelete || state.modal == modalSnippetMoveGroup || state.modal == modalSnippetGroupRename || state.modal == modalSnippetGroupDelete)
 	returnToRules := state.ruleManager.returning && (state.modal == modalHighlightRule || state.modal == modalAutofillRule || state.modal == modalDeleteRule)
 	returnToSnippetGroups := state.snippetGroups.returning && (state.modal == modalSnippetGroupRename || state.modal == modalSnippetGroupDelete)
 	returnToHost := state.modal == modalCredential && state.credentialReturn != modalNone
@@ -1992,6 +1996,11 @@ func (state *State) closeModal() {
 		}
 	}
 	state.modal = modalNone
+	if returnToPicker {
+		state.commandPalette.returnToPicker = false
+		state.modal = modalCommandPalette
+		state.rebuildCommandPalette()
+	}
 	if returnToRules {
 		state.modal = modalRuleManager
 		state.ruleManager.returning = false

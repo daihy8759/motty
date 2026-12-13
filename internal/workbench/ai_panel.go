@@ -41,6 +41,8 @@ var (
 	hitAIDecline                  = tree.ID(aiPanelHits, "ai-decline")
 	hitAIApprovalCopy             = tree.ID(aiPanelHits, "ai-approval-copy")
 	hitAIApprovalSize             = tree.ID(aiPanelHits, "ai-approval-expand")
+	hitAIApprovalPopup            = tree.ID(aiPanelHits, "ai-approval-popup")
+	hitAIApprovalOpenPanel        = tree.ID(aiPanelHits, "ai-approval-open-panel")
 	hitAIToEnd                    = tree.ID(aiPanelHits, "ai-to-end")
 	hitAIMessageBar               = tree.ID(aiPanelHits, "ai-message-scroll-bar")
 	hitAIMessageNavigation        = tree.ID(aiPanelHits, "ai-message-navigation")
@@ -457,9 +459,11 @@ type aiPanel struct {
 
 	// The model chip and its menu: modelMenu is whether the ui.Menu is open,
 	// menusShown whether the last paint declared one of the chip menus.
-	modelMenu   bool
-	menusShown  bool
-	approvalLay aiApprovalLayout
+	modelMenu         bool
+	menusShown        bool
+	approvalLay       aiApprovalLayout
+	approvalPopupRect gfx.Rect
+	approvalPopupOver func(*ui.DrawContext)
 	// contextOpen is the context card hanging off the composer's context pill;
 	// contextDetails and contextRequests are its two disclosure rows.
 	contextOpen     bool
@@ -851,6 +855,10 @@ func (state *State) aiPanelClick(id gfx.ID) bool {
 		}
 	case id == hitAIApprovalSize:
 		panel.approvalLay.expanded = !panel.approvalLay.expanded
+	case id == hitAIApprovalOpenPanel:
+		if state.fullscreenDesktop() == nil {
+			state.setAIPanelOpen(true)
+		}
 	case id == hitAIToEnd:
 		state.aiMessagesToEnd()
 	case id.Scope() == hitAIExamples:
@@ -1305,6 +1313,12 @@ func (state *State) aiPanelScrollGesture(event gfx.ScrollEvent) (gfx.EventResult
 	if state.aiMenuShown() {
 		// Called from the page for a wheel over the list control while a chip
 		// menu is open: the menu owns the window's wheel.
+		return gfx.EventResult{Handled: true}, true
+	}
+	if panel.approvalPopupRect.Width > 0 && pointInRect(event.X, event.Y, panel.approvalPopupRect) {
+		if approval := &panel.approvalLay; approval.scroll != nil && pointInRect(event.X, event.Y, approval.bounds) {
+			return approval.scroll.Wheel(event), true
+		}
 		return gfx.EventResult{Handled: true}, true
 	}
 	if panel.rect.Width <= 0 || !pointInRect(event.X, event.Y, panel.rect) {

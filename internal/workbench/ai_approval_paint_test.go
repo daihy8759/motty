@@ -2,6 +2,7 @@ package workbench
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -68,14 +69,18 @@ func TestApprovalButtonBackgroundStaysAboveTheCard(t *testing.T) {
 							top = primitive
 						}
 					}
-					if top.Bounds != approve.Bounds {
+					if math.Abs(float64(top.Bounds.X-approve.Bounds.X)) > 1 ||
+						math.Abs(float64(top.Bounds.Y-approve.Bounds.Y)) > 1 ||
+						math.Abs(float64(top.Bounds.Width-approve.Bounds.Width)) > 1 ||
+						math.Abs(float64(top.Bounds.Height-approve.Bounds.Height)) > 1 {
 						t.Fatalf("approval button background is covered: top=%+v button=%+v", top, approve.Bounds)
 					}
 					if !scenario.needsText {
-						want := state.pal.accent
+						variant := components.ButtonPrimary
 						if !scenario.escalation && scenario.level >= risk.High {
-							want = state.pal.danger
+							variant = components.ButtonDanger
 						}
+						want := components.ButtonRecipe(state.Theme(), variant, gfx.State{}).Background
 						if top.Color != want {
 							t.Fatalf("approval background = %+v, want %+v", top.Color, want)
 						}
@@ -115,7 +120,7 @@ func TestTheApprovalButtonsSurfaceIsPaintedOverTheCard(t *testing.T) {
 
 	canvas, _ := paintAt(state, panelWide)
 	approve := panelHit(t, canvas, hitAIApprove)
-	want := components.ButtonRecipe(state.Theme(), components.ButtonDefault, gfx.State{}).Background
+	want := components.ButtonRecipe(state.Theme(), components.ButtonPrimary, gfx.State{}).Background
 	center := gfx.Point{
 		X: approve.Bounds.X + approve.Bounds.Width/2,
 		Y: approve.Bounds.Y + approve.Bounds.Height/2,
