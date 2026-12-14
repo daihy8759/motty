@@ -493,6 +493,7 @@ func (state *State) declareContextPanel() {
 		if session != nil && session.files != nil && session.files.dialog != sftpDialogNone {
 			state.declareSFTPDialog(gfx.Rect{Width: size.Width, Height: size.Height}, session.files)
 		}
+		state.declareSFTPBookmarkDialog(session)
 		return
 	}
 	state.contextPanelDocked = true
@@ -503,6 +504,7 @@ func (state *State) declareContextPanel() {
 	if session != nil && session.files != nil && session.files.dialog != sftpDialogNone {
 		state.declareSFTPDialog(gfx.Rect{Width: size.Width, Height: size.Height}, session.files)
 	}
+	state.declareSFTPBookmarkDialog(session)
 }
 
 // declareContextPanelBody declares the panel's container at rect (offset from
@@ -658,7 +660,7 @@ func (state *State) declareEmptyContextSFTP() {
 	session := s.session
 	pal, messages := state.pal, state.messages
 	bounds := s.bounds
-	s.canConnect = session != nil && (session.isLocal() || session.hasServer() && session.conn != nil && session.phase == sshconn.PhaseConnected)
+	s.canConnect = session != nil && (session.isLocal() || session.canBrowseFiles() && session.conn != nil && session.phase == sshconn.PhaseConnected)
 	// The message sits a little above the middle of the panel.
 	middle := bounds.Height * 0.38
 	buttonWidth := min(max(bounds.Width-2*sftpPad, 0), 160)
