@@ -63,6 +63,7 @@ func TestRefusedCommandProbeConfinesTheConnection(t *testing.T) {
 	})
 	h := dial(t, server, func(config *Config) {
 		config.PrimaryShell = true
+		config.DetectSystem = true
 	})
 	h.phase(PhaseHostKeyPrompt)
 	h.conn.TrustHostKey(false)
