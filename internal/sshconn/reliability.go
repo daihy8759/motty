@@ -409,8 +409,6 @@ var ErrKeepAliveUnsupported = errors.New("sshconn: transport uses TCP keepalive"
 // the wait continues instead of ending a connection that is demonstrably alive.
 const verifyTimeout = 3 * time.Second
 
-var ErrInteractiveOnly = errors.New("sshconn: connection probes are disabled in interactive-only mode")
-
 // Verify asks the server whether this connection still works, and records a
 // disconnect when it does not.
 //

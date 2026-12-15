@@ -360,7 +360,7 @@ func (conn *Conn) detectRemoteSystem(client *ssh.Client, banner string) (RemoteS
 	// take that place (ADR 0025).
 	conn.waitPrimaryShell()
 	if conn.interactiveOnlySession() {
-		return guess, false
+		return guess, false, nil
 	}
 	probes := conn.probeState()
 	probes.begin()
