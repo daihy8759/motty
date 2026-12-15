@@ -519,6 +519,7 @@ type ToolsMessages struct {
 	ProtocolTelnet         string
 	ProtocolSerial         string
 	ProtocolADB            string
+	ProtocolWeb            string
 	ProtocolMosh           string
 	MoshHint               string
 	ErrMoshEncoding        string
@@ -610,14 +611,6 @@ type ToolsMessages struct {
 	FilesDirectoryTree                             string
 	FilesPreviewLimit                              string
 	FilesPreviewLimitDescription                   string
-	FilesWindowOrder                               string
-	FilesWindowOrderDescription                    string
-	FilesWindowLocalLeft                           string
-	FilesWindowRemoteLeft                          string
-	FilesOpenMode                                  string
-	FilesOpenModeDescription                       string
-	FilesOpenWindow                                string
-	FilesOpenTab                                   string
 	PanelMoveLeft, PanelMoveRight, PanelMoveBottom string
 	FilesParallel                                  string
 	FilesPathInput                                 string
@@ -1411,6 +1404,8 @@ type ToolsMessages struct {
 	X11HintMac                        string
 	X11HintWindows                    string
 	X11HintOther                      string
+	ShareTabs                         string
+	ShareTabsNote                     string
 	AgentForward                      string
 	InteractiveOnly                   string
 	SendLocale                        string

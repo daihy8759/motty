@@ -196,6 +196,9 @@ func createSavedHost(state *savedState, a tools.HostEditArgs) hostEditOutcome {
 	if a.Protocol != nil && *a.Protocol != "" {
 		protocol = *a.Protocol
 	}
+	if a.TLS != nil && protocol != "spice" {
+		return hostEditFailure("validation_error", "protocol %s does not use tls", protocol)
+	}
 	label := strings.TrimSpace(*a.Label)
 	address := strings.TrimSpace(*a.Address)
 	group := normalizeHostGroupPath(derefString(a.Group))
@@ -204,6 +207,14 @@ func createSavedHost(state *savedState, a tools.HostEditArgs) hostEditOutcome {
 	}
 	if !validImportedAddress(address) {
 		return hostEditFailure("validation_error", "address must be non-empty with no spaces or control characters")
+	}
+	if protocol == "web" {
+		if !validWebURL(address) {
+			return hostEditFailure("validation_error", "address must be an http or https URL")
+		}
+		if derefString(a.User) != "" || a.Port != nil {
+			return hostEditFailure("validation_error", "a web link has no user or port")
+		}
 	}
 	if !validSavedHostGroup(group) {
 		return hostEditFailure("validation_error", "group path is not valid: %s", group)
@@ -216,7 +227,7 @@ func createSavedHost(state *savedState, a tools.HostEditArgs) hostEditOutcome {
 		ID: freshCatalogID(catalogIDs(state.Hosts)), Label: label, Group: group,
 		Tags: cleanSavedTags(a.Tags), Notes: derefString(a.Notes),
 		Address: address, User: strings.TrimSpace(derefString(a.User)), Port: port,
-		savedTransport: savedTransport{Protocol: protocolRecordName(protocol)},
+		savedTransport: savedTransport{Protocol: protocolRecordName(protocol), TLS: a.TLS != nil && *a.TLS},
 	}
 	credentialID := strings.TrimSpace(derefString(a.CredentialID))
 	if credentialID != "" {
@@ -268,6 +279,15 @@ func updateSavedHost(state *savedState, a tools.HostEditArgs) hostEditOutcome {
 			host.Credential = ""
 		}
 		host.savedTransport = savedTransport{Protocol: protocolRecordName(*a.Protocol), Credential: host.Credential}
+		if *a.Protocol == "web" {
+			host.Port, host.User = 0, ""
+		}
+	}
+	if a.TLS != nil {
+		if protocolDisplayName(host.Protocol) != "spice" {
+			return hostEditFailure("validation_error", "this host's protocol does not use tls")
+		}
+		host.TLS = *a.TLS
 	}
 	if a.Label != nil {
 		label := strings.TrimSpace(*a.Label)
@@ -324,6 +344,9 @@ func updateSavedHost(state *savedState, a tools.HostEditArgs) hostEditOutcome {
 			return hostEditFailure("not_found", "no saved proxy profile has id %s", profileID)
 		}
 		host.ProxyProfile = profileID
+	}
+	if protocolDisplayName(host.Protocol) == "web" && !validWebURL(strings.TrimSpace(host.Address)) {
+		return hostEditFailure("validation_error", "address must be an http or https URL")
 	}
 	if outcome := rejectDuplicateHost(state.Hosts, host, index); outcome != nil {
 		return *outcome
@@ -605,7 +628,7 @@ func protocolDisplayName(protocol string) string {
 
 func protocolUsesCredential(protocol string) bool {
 	switch protocol {
-	case "ssh", "vnc", "rdp":
+	case "ssh", "vnc", "rdp", "spice":
 		return true
 	}
 	return false
@@ -621,10 +644,14 @@ func protocolHostProtocol(protocol string) hostProtocol {
 		return protocolVNC
 	case "rdp":
 		return protocolRDP
+	case "spice":
+		return protocolSPICE
 	case "wsl":
 		return protocolWSL
 	case "adb":
 		return protocolADB
+	case "web":
+		return protocolWeb
 	}
 	return protocolSSH
 }
@@ -770,6 +797,7 @@ type savedHostView struct {
 	JumpHostID     string   `json:"jump_host_id,omitempty"`
 	JumpHostIDs    []string `json:"jump_host_ids,omitempty"`
 	ProxyProfileID string   `json:"proxy_profile_id,omitempty"`
+	TLS            bool     `json:"tls,omitempty"`
 	AgentOpen      bool     `json:"agent_open"`
 }
 
@@ -796,7 +824,8 @@ func hostViewOf(state savedState, host savedHost) savedHostView {
 		ID: host.ID, Protocol: protocolDisplayName(host.Protocol), Label: host.Label,
 		Address: host.Address, Port: effectiveSavedPort(host), User: host.User, Group: normalizeHostGroupPath(host.Group),
 		Tags: host.Tags, Notes: host.Notes, CredentialID: host.Credential,
-		JumpHostID: jump, JumpHostIDs: jumps, ProxyProfileID: host.ProxyProfile, AgentOpen: open,
+		JumpHostID: jump, JumpHostIDs: jumps, ProxyProfileID: host.ProxyProfile,
+		TLS: host.Protocol == "spice" && host.TLS, AgentOpen: open,
 	}
 }
 

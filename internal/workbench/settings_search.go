@@ -362,8 +362,6 @@ func (state *State) eachSettingsEntry(add func(settingsEntry)) {
 	row(settingsFiles, tools.FilesFollowSetup, tools.FilesFollowSetupDescription)
 	group(settingsFiles, tools.FilesWindowGroup, tools.FilesWindowGroup, "")
 	row(settingsFiles, tools.FilesDefaultSort, tools.FilesDefaultSortDescription)
-	row(settingsFiles, tools.FilesWindowOrder, tools.FilesWindowOrderDescription)
-	row(settingsFiles, tools.FilesOpenMode, tools.FilesOpenModeDescription)
 	row(settingsFiles, tools.FilesDirectoryTree, "")
 	group(settingsFiles, tools.FilesCommonGroup, tools.FilesCommonGroup, "")
 	row(settingsFiles, tools.FilesPathStyle, tools.FilesPathDescription)
@@ -413,6 +411,7 @@ func (state *State) eachSettingsEntry(add func(settingsEntry)) {
 		row(settingsBackup, entry.label, entry.description)
 	}
 
+	rowSearch(settingsAssistant, ai.AIDefaultModelRow, ai.AIDefaultModelDesc, ai.AIDefaultModelGroup)
 	row(settingsAssistant, ai.ProvidersTitle, ai.Description)
 	row(settingsAssistant, ai.ModelsTitle, "")
 	row(settingsAssistant, ai.AutoRun, ai.AutoRunDesc)

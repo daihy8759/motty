@@ -316,7 +316,7 @@ func sameSavedHost(left, right savedHost) bool {
 		left.Authentication == right.Authentication && left.Identity == right.Identity && left.Credential == right.Credential &&
 		left.AppendTOTP == right.AppendTOTP &&
 		left.SSHOptions.Equal(right.SSHOptions) && left.IdentitiesOnly == right.IdentitiesOnly &&
-		left.ForwardX11 == right.ForwardX11 && left.AgentForward == right.AgentForward &&
+		left.ForwardX11 == right.ForwardX11 && left.AgentForward == right.AgentForward && left.ShareTabs == right.ShareTabs &&
 		left.InteractiveOnly == right.InteractiveOnly && left.DeviceConsole == right.DeviceConsole &&
 		left.SendLocale == right.SendLocale &&
 		left.NoHistory == right.NoHistory && left.AutoRecord == right.AutoRecord && left.LoginCommand == right.LoginCommand && left.SetEnv == right.SetEnv &&
@@ -330,7 +330,7 @@ func sameSavedHost(left, right savedHost) bool {
 		left.StandardSecurity == right.StandardSecurity && left.StandardFallback == right.StandardFallback && left.TLSOnly == right.TLSOnly && left.LegacyTLS == right.LegacyTLS &&
 		left.RawNTLM == right.RawNTLM && left.NoH264 == right.NoH264 &&
 		left.ReconnectOnResize == right.ReconnectOnResize &&
-		left.Chromeless == right.Chromeless &&
+		left.Chromeless == right.Chromeless && left.TLS == right.TLS &&
 		left.ColorDepth == right.ColorDepth && left.DesktopEncoding == right.DesktopEncoding &&
 		left.DesktopWidth == right.DesktopWidth && left.DesktopHeight == right.DesktopHeight &&
 		left.DesktopScale == right.DesktopScale &&

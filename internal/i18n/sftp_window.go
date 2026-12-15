@@ -5,7 +5,10 @@ type SFTPWindowMessages struct {
 	// A favorite keeps the folder a side shows. FavoritePair* keeps the other
 	// pane's folder with it, so that opening the favorite moves both panes, and
 	// FavoriteSync restores synchronized browsing when such a pair is opened.
-	FavoriteAdd, FavoriteEdit, FavoriteRemove, FavoriteLimit                                                string
+	FavoriteAdd, FavoriteEdit, FavoriteRemove, FavoriteLimit string
+	// A paired favorite keeps both sides' folders and opens them together: the
+	// location profiles the transfer window used to keep as their own records.
+	LocationProfiles, FavoriteProfileAdd, FavoriteProfileTitle                                              string
 	FavoritePairLocal, FavoritePairRemote, FavoriteSync                                                     string
 	FavoriteScope, FavoriteSite, FavoriteShared                                                             string
 	FavoriteName, FavoriteLocal, FavoriteRemote                                                             string
@@ -33,4 +36,8 @@ type SFTPWindowMessages struct {
 	PropertiesFolder, PropertiesFile, PropertiesSymlink, PropertiesOther, PropertiesUnknown                 string
 	PropertiesItems, PropertiesTotalSize, PropertiesItemsFmt                                                string
 	CloseTitle, CloseDescription, CloseTabDescription, CloseTransfers, Disconnected                         string
+	TabTitle, EmptyTitle, EmptyDescription, SelectHost, OpenLocal, LocalFiles                               string
+	SearchHosts, AllGroups, ConnectedGroup, ConnectedReuse, NoMatchingHosts                                 string
+	NewPaneTab, ClosePaneTab, PendingConnectTitle, PendingConnectHint, ConnectNow                           string
+	CopyToFmt, DirectAvailable, RelayRoute, DropTransferHint, Back                                          string
 }

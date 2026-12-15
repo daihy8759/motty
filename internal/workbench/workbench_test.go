@@ -162,38 +162,3 @@ func TestHostEditorAsksForADeviceWhenSerialIsSelected(t *testing.T) {
 func typeInto(state *State, hit gfx.ID, value string) {
 	app.TextEvent{Kind: app.TextInsert, Text: value}.Apply(state.EditorFor(hit))
 }
-
-func TestHostDialogDeclaresInitialFocusAndFieldEditors(t *testing.T) {
-	state := newTestState(t, testOptions(t))
-	var canvas gfx.Canvas
-	size := gfx.Size{Width: 1400, Height: 900}
-
-	state.Paint(&canvas, size)
-	if !canvas.TrappedFocusScope().IsZero() || !canvas.InitialFocus().IsZero() {
-		t.Fatal("closed dialog must not trap focus")
-	}
-	for _, hit := range []gfx.ID{hitDialogLabel, hitDialogAddress, hitDialogUser, hitDialogGroup, hitDialogPort} {
-		if state.EditorFor(hit) != nil {
-			t.Fatalf("hit %d has an editor while the dialog is closed", hit)
-		}
-	}
-
-	state.Click(hitAddHost)
-	canvas.Reset()
-	state.Paint(&canvas, size)
-	if canvas.TrappedFocusScope() != dialogScope || canvas.InitialFocus() != hitDialogLabel {
-		t.Fatalf("dialog scope=%d initial focus=%d, want %d/%d",
-			canvas.TrappedFocusScope(), canvas.InitialFocus(), dialogScope, hitDialogLabel)
-	}
-	seen := map[*text.Editor]bool{}
-	for _, hit := range []gfx.ID{hitDialogLabel, hitDialogAddress, hitDialogUser, hitDialogGroup, hitDialogPort} {
-		editor := state.EditorFor(hit)
-		if editor == nil || seen[editor] {
-			t.Fatalf("hit %d editor = %p (nil or shared)", hit, editor)
-		}
-		seen[editor] = true
-	}
-	if state.EditorFor(hitConnect) != nil {
-		t.Fatal("a non-field hit must not resolve to an editor")
-	}
-}

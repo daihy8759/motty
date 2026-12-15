@@ -113,6 +113,7 @@ var (
 	hitPasswordCancel          = tree.ID(shellHits, "password-cancel")
 	hitPasswordClose           = tree.ID(shellHits, "password-close")
 	hitHome                    = tree.ID(shellHits, "home")
+	hitPinnedSFTP              = tree.ID(shellHits, "pinned-sftp")
 	hitNewTab                  = tree.ID(shellHits, "new-tab")
 	hitNewWindow               = tree.ID(shellHits, "new-window")
 	hitConnLog                 = tree.ID(connHits, "conn-log")
@@ -549,16 +550,15 @@ type State struct {
 	// pasteReview holds the multi-line paste confirmation; see paste_review.go.
 	pasteReview pasteReviewUI
 	// reveal is which password fields show their text rather than bullets.
-	reveal      secretReveal
-	sftpWindows map[uint32]*sftpWindow
-	// sftpTabs are the file managers hosted in the main window, in tab order.
-	// They are runtime-only and never enter the persisted workspace deck.
-	sftpTabs          []*sftpWindow
-	activeSFTPTab     uint32
-	documentTabs      []*fileDocument
-	activeDocumentTab uint32
-	nextDocumentTabID uint32
-	documentTabRect   gfx.Rect
+	reveal secretReveal
+	// sftpWorkspace is the singleton dual-pane multi-tab SFTP workspace hosted
+	// in the pinned top SFTP tab.
+	sftpWorkspace            *sftpWindow
+	sftpWorkspaceInitialized bool
+	documentTabs             []*fileDocument
+	activeDocumentTab        uint32
+	nextDocumentTabID        uint32
+	documentTabRect          gfx.Rect
 	// settingsTab is the settings page's tab on the window bar. It is open from
 	// the moment settings are opened until the tab is closed, and whenever the
 	// settings section is in front it is open.
@@ -1072,8 +1072,6 @@ type State struct {
 	sftpShowHidden      bool
 	sftpLocalShowHidden bool
 	sftpDefaultSort     int
-	sftpWindowOrder     sftpWindowOrder
-	sftpOpenMode        sftpOpenMode
 
 	sftpClearCompleted      bool
 	sftpTransferAutoOpenOff bool
@@ -1414,8 +1412,15 @@ type State struct {
 	// the session that opens. A tab clears it once its shell starts or fails.
 	pendingContainerSudo         bool
 	pendingContainerSudoPassword string
+	// pendingContainerName and pendingContainerTools are the container and
+	// the tools window the next command tab is a shell for.
+	pendingContainerName  string
+	pendingContainerTools *remoteToolsWindow
 	// pendingCommandSeesHostFiles is the next command tab's commandSeesHostFiles.
 	pendingCommandSeesHostFiles bool
+	// pendingMux is the multiplexer session the next command tab attaches to,
+	// and the tab it is opened from.
+	pendingMux pendingMuxTab
 	// pendingSplitFrom is the session the next session repeats: set by a split
 	// or a duplicated terminal, taken by the pane that opens beside it.
 	pendingSplitFrom uint32
@@ -1620,6 +1625,7 @@ func New(options Options) *State {
 		terminalClipboard:     defaultTerminalClipboard,
 		terminalIntense:       defaultTerminalIntense,
 		shortcuts:             defaultShortcuts(),
+		closeOnEnd:            closeOnEndClean,
 		globalToggleShortcut:  defaultGlobalToggleShortcut(),
 		globalToggleText:      chordLabel(defaultGlobalToggleShortcut()),
 		terminalSchemes:       [2]string{defaultSchemeID, defaultSchemeID},
@@ -1864,11 +1870,6 @@ func (state *State) setAppearance(appearance appearance) {
 // otherwise stay unseen in them until something else repainted them.
 func (state *State) invalidateContentWindows() {
 	state.invalidateRemoteToolsWindows()
-	for _, w := range state.sftpWindows {
-		if !w.closed && w.window != nil {
-			w.window.Invalidate()
-		}
-	}
 	state.fileWindows.invalidate()
 }
 
@@ -2611,6 +2612,11 @@ func (state *State) click(id gfx.ID, feedback bool) {
 		state.clearBroadcast()
 		state.setActiveSection(sectionHosts)
 		state.save()
+	case id == hitPinnedSFTP:
+		if session, ok := state.sessionByIDPointer(state.activeSessionID); ok {
+			state.suspendIdleSFTP(session)
+		}
+		state.openPinnedSFTPTab()
 	case id == hitWorkspaces:
 		if session, ok := state.sessionByIDPointer(state.activeSessionID); ok {
 			state.suspendIdleSFTP(session)
@@ -2828,12 +2834,6 @@ func (state *State) click(id gfx.ID, feedback bool) {
 				state.save()
 			}
 		}
-	case id.Scope() == fileTabCloseList:
-		if manager := state.sftpWindows[uint32(item(id))]; manager != nil && !manager.closed {
-			state.requestCloseSFTPTab(manager)
-		}
-	case id.Scope() == fileTabList:
-		state.activateSFTPTab(uint32(item(id)))
 	case id.Scope() == docTabCloseList:
 		if doc := state.documentTabByID(uint32(item(id))); doc != nil {
 			state.requestCloseDocumentTab(doc)
@@ -3023,8 +3023,12 @@ func (state *State) closeActivePaneOrTab() {
 		return
 	}
 	if state.activeSection == sectionSFTP {
-		if manager := state.activeSFTPWindow(); manager != nil {
-			state.requestCloseSFTPTab(manager)
+		if w := state.activeSFTPWindow(); w != nil {
+			if tab := w.activeSideTab(); tab != nil {
+				if side, ok := w.sideOfTab(tab); ok {
+					w.requestClosePaneTab(side, tab.id)
+				}
+			}
 		}
 		return
 	}
@@ -3081,14 +3085,29 @@ func (state *State) closeWorkspaceNow(id layoutcore.WorkspaceID) {
 }
 
 // canReconnect reports whether a tab has nothing live left to talk to.
+// redialable reports whether the tab can be dialed again when it ends. A tab
+// that runs its own shell can. A command tab borrowed another tab's connection
+// for one command; it can when that command only reattaches to something that
+// outlives the connection on the host, as a named multiplexer session does, so
+// attaching again brings the same session back. A container's shell is gone
+// with its exec, and a session opened with no name cannot be found again: their
+// tabs are not dialed again.
+func (session *Session) redialable() bool {
+	return session.containerCommand == "" || session.muxName != ""
+}
+
 func (state *State) canReconnect(session *Session) bool {
-	return session.containerCommand == "" && (session.restored || session.term != nil && session.term.shell == nil &&
+	return session.redialable() && (session.restored || session.term != nil && session.term.shell == nil &&
 		(session.term.ended || session.phase == sshconn.PhaseFailed || session.phase == sshconn.PhaseClosed))
 }
 
 // reconnect dials a tab's host again in the same tab.
 func (state *State) reconnect(session *Session) {
-	if session.containerCommand != "" {
+	if !session.redialable() {
+		return
+	}
+	if session.muxName != "" {
+		state.reattachMux(session)
 		return
 	}
 	state.startConnection(session, session.host)
@@ -4216,7 +4235,7 @@ func (state *State) key(event gfx.KeyEvent) gfx.EventResult {
 		return result
 	}
 	tabScope := event.Target.Scope()
-	pageTab := tabScope == fileTabList || tabScope == docTabList || event.Target == hitSettingsTab
+	pageTab := tabScope == docTabList || event.Target == hitSettingsTab
 	if tabScope != hitTabList && !pageTab {
 		return gfx.EventResult{}
 	}
@@ -4245,6 +4264,10 @@ func (state *State) key(event gfx.KeyEvent) gfx.EventResult {
 }
 
 func (state *State) openHostSession(host Host) *Session {
+	if host.isWeb() {
+		state.openWebHost(host)
+		return nil
+	}
 	// A serial device is one console, not one connection per tab: two sessions
 	// on it each read part of what the device sends, so the tab in front can sit
 	// blank while an older, hidden one takes the output. Opening the host again
@@ -4357,8 +4380,22 @@ func (state *State) sessionOnSerialDevice(device string) *Session {
 	return nil
 }
 
+// openWebHost opens a web-link host in the system browser: it has no session,
+// no tab and no connection of its own.
+func (state *State) openWebHost(host Host) {
+	state.selectedHostID = host.ID
+	state.openExternal(host.Address)
+	if state.options.Invalidate != nil {
+		state.options.Invalidate()
+	}
+}
+
 // newHostSession always opens a separate session for explicit new-tab actions.
 func (state *State) newHostSession(host Host) *Session {
+	if host.isWeb() {
+		state.openWebHost(host)
+		return nil
+	}
 	address := state.sessionAddress(host)
 	return state.createHostSession(host, address)
 }
@@ -4382,8 +4419,12 @@ func (state *State) createHostSessionWithDirectory(host Host, address string, co
 	state.pendingDirectory = ""
 	sudo, sudoPassword := state.pendingContainerSudo, state.pendingContainerSudoPassword
 	state.pendingContainerSudo, state.pendingContainerSudoPassword = false, ""
+	containerName, containerTools := state.pendingContainerName, state.pendingContainerTools
+	state.pendingContainerName, state.pendingContainerTools = "", nil
 	seesHostFiles := state.pendingCommandSeesHostFiles
 	state.pendingCommandSeesHostFiles = false
+	mux := state.pendingMux
+	state.pendingMux = pendingMuxTab{}
 	splitFrom := state.pendingSplitFrom
 	state.pendingSplitFrom = 0
 	if pane, ok := state.deck.Pane(workspaceID, paneID); !ok || pane.SessionID != 0 {
@@ -4398,10 +4439,16 @@ func (state *State) createHostSessionWithDirectory(host Host, address string, co
 		return nil
 	}
 	session.commandSeesHostFiles = seesHostFiles && command != ""
+	if command != "" && mux.name != "" {
+		session.muxName, session.muxKind, session.muxSource, session.muxHost = mux.name, mux.kind, mux.source, mux.host
+	}
 	session.setStartDirectory(directory)
 	session.splitFrom = splitFrom
 	if command != "" && sudo {
 		session.containerSudo, session.containerSudoPassword = true, sudoPassword
+	}
+	if command != "" {
+		session.containerName, session.containerTools = containerName, containerTools
 	}
 	state.activeSessionID = session.ID
 	state.setActiveSection(sectionTerminal)

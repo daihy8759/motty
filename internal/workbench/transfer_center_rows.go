@@ -75,9 +75,6 @@ func (state *State) declareTransferCompactRow(row ui.ListRow) {
 func (state *State) declareTransferTaskRow(row ui.Box, rowID gfx.ID, index int, width float32, details *transferDetails, queue bool) {
 	pal, entry := state.pal, &state.transfers.entries[index]
 	trigger, status := hitTransfersDetails, hitTransfersStatus
-	if queue {
-		trigger, status = sftpWindowQueueRows, sftpWindowQueueStatus
-	}
 	id, statusID := trigger.At(entry.id), status.At(entry.id)
 	hovered := ui.Canvas().Hovered()
 	hover := hovered == rowID || hovered == id || hovered == statusID
@@ -217,7 +214,9 @@ func (state *State) declareTransferResult(entry *transferEntry, width float32, s
 		statusHint = state.messages.Transfers.InterruptedHint
 	}
 	rowWidth := min(375, width*0.35)
-	if width < 630 {
+	if width >= 650 && width < 970 {
+		rowWidth = min(375, width*0.42)
+	} else if width < 630 {
 		rowWidth = min(140, width*0.28)
 	}
 	ui.Row().Width(rowWidth).Height(26).Gap(8).Items(ui.Center).Shrink(0).MinWidth(0).
@@ -228,13 +227,13 @@ func (state *State) declareTransferResult(entry *transferEntry, width float32, s
 				ui.Text(entry.percent).FontSize(metrics.FontSizeS).Weight(gfx.WeightSemibold).Color(pal.text).Width(32).TextEnd().Shrink(0)
 				if width >= 650 {
 					ui.Text(entry.speed).FontSize(metrics.FontSizeS).Color(pal.text).Width(88).TextEnd().Shrink(0).Ellipsis()
-				}
-				if width >= 970 {
 					status := entry.eta
-					if status == "" {
+					if status == "" && width >= 970 {
 						status = entry.status
 					}
-					ui.Text(status).FontSize(metrics.FontSizeS).Color(pal.muted).Width(91).TextEnd().Shrink(0).Ellipsis()
+					if status != "" {
+						ui.Text(status).FontSize(metrics.FontSizeS).Color(pal.muted).Width(91).TextEnd().Shrink(0).Ellipsis()
+					}
 				}
 				return
 			}
@@ -251,9 +250,6 @@ func (state *State) declareTransferRowActions(entry *transferEntry, wide, queue 
 	m, snapshot := state.messages.Transfers, entry.snapshot
 	// A file tab can remain visible behind the global center on the same canvas.
 	var mount gfx.Scope
-	if queue {
-		mount = sftpWindowQueueActions
-	}
 	actionID := func(scope gfx.Scope) gfx.ID {
 		return tree.MountID(mount, scope.At(entry.id))
 	}
