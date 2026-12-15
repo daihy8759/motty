@@ -91,7 +91,7 @@ func (state *State) aiSessionUsage() llm.Usage {
 	if ai.run != nil {
 		total = total.Add(ai.run.stats.usage)
 	} else if ai.pendingRun != nil {
-		total = total.Add(ai.pendingRun.usage)
+		total = total.Add(ai.pendingRun.stats.usage)
 	}
 	return total
 }
