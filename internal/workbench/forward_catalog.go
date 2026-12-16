@@ -142,6 +142,10 @@ func savedForwardRecordID(entry savedForward) string {
 	if entry.DestinationPort != 0 {
 		destinationPort = strconv.Itoa(int(entry.DestinationPort))
 	}
+	if entry.HostID != "" {
+		return joinKey("host", entry.HostID, entry.Mode, strconv.Itoa(int(entry.LocalPort)),
+			entry.DestinationHost, destinationPort)
+	}
 	return joinKey(entry.Mode, entry.HostAddress, entry.HostUser, strconv.Itoa(int(entry.HostPort)),
 		strconv.Itoa(int(entry.LocalPort)), entry.DestinationHost, destinationPort)
 }
@@ -187,7 +191,8 @@ func applyForwardDestination(forward *forwardRecord, a tools.ForwardUpdateArgs) 
 func forwardRecordFromCreate(a tools.ForwardCreateArgs, host Host, id uint32) forwardRecord {
 	forward := forwardRecord{
 		ID: id, Label: a.Label, Mode: a.Mode,
-		HostLabel: host.Label, HostAddress: host.Address, HostUser: host.User, HostPort: host.Port,
+		HostCatalogID: host.CatalogID,
+		HostLabel:     host.Label, HostAddress: host.Address, HostUser: host.User, HostPort: host.Port,
 		BindAddress: bindAddressForSave(a.BindAddress), LocalPort: a.LocalPort,
 		AutoStart: a.AutoStart, Resume: a.Resume,
 	}
