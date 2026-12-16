@@ -1,6 +1,7 @@
 package sshconn
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -189,9 +190,23 @@ func TestAGatewayThatLooksLikeOpenSSHIsRecognizedByItsProbeRefusal(t *testing.T)
 			})
 			h := connect(t, server)
 			shell, err := h.conn.OpenShell(ShellConfig{Cols: 80, Rows: 24, IntegrateShell: test.integrate, IntegrationToken: "integration"})
-			if err == nil {
+			if test.envFatal {
+				if err == nil {
+					shell.Close()
+					t.Fatal("a gateway that ends the transport on a locale request started a shell")
+				}
+			} else {
+				if err != nil {
+					t.Fatalf("the gateway's shell did not start: %v", err)
+				}
+				if test.integrate {
+					if _, err := h.conn.UploadIntegration(context.Background(), "/bin/bash", "integration", ""); err == nil {
+						t.Fatal("a gateway that ends the transport started shell integration")
+					}
+				} else {
+					h.conn.ProbeShell(context.Background())
+				}
 				shell.Close()
-				t.Fatal("a gateway that ends the transport started a shell")
 			}
 			status := h.phase(PhaseClosed)
 			if !status.ProbeRefused {

@@ -155,6 +155,35 @@ type Info struct {
 	Encrypted bool
 }
 
+// Texture is a picture decoded on the GPU and shared with the window's
+// renderer. Width and Height are its surface size in pixels; Version increases
+// each time a picture is drawn into it.
+type Texture struct {
+	ID      uint64
+	Handle  uintptr
+	Width   int
+	Height  int
+	Version uint32
+}
+
+// TextureLayer places one shared GPU texture over the picture. Dest is where
+// the whole texture sits in picture pixels. Regions, when non-empty, are the
+// parts of Dest still supplied by this texture; an empty Regions means the
+// whole Dest. A session keeps only the regions not overwritten by CPU updates
+// since the texture was last drawn.
+type TextureLayer struct {
+	Texture Texture
+	Dest    Rect
+	Regions []Rect
+}
+
+// TextureSource is a Session whose picture is wholly or partly drawn from
+// shared GPU textures. Its Textures method returns the layers to draw over the
+// CPU picture, bottom to top, and is called on the painting goroutine.
+type TextureSource interface {
+	Textures() []TextureLayer
+}
+
 // Presenter receives the picture. ui.Surface implements it.
 type Presenter interface {
 	// Resize sets the picture's size; its content is undefined until updated.
@@ -410,6 +439,14 @@ type Refresher interface {
 	Refresh(rect Rect) error
 }
 
+// SharedFolder is a local directory offered to the remote system as a drive.
+type SharedFolder struct {
+	// Name is the drive's name on the remote system.
+	Name string
+	// Path is the local directory.
+	Path string
+}
+
 // Monitor is one display of a multi-monitor desktop, in the pixels of the
 // remote desktop. The primary monitor's top-left corner is the origin, so a
 // monitor left of or above it has a negative X or Y.
@@ -539,6 +576,11 @@ type Options struct {
 	// server for no microphone redirection. A machine whose input device cannot
 	// be opened simply sends no microphone audio; the connection is unaffected.
 	Microphone bool
+	// SharedFolders are local directories the remote system sees as drives
+	// (RDP drive redirection). The server reads and writes them with this
+	// user's rights, confined to each directory. Backends without drive
+	// redirection ignore them.
+	SharedFolders []SharedFolder
 	// Console asks an RDP server for its console (administrative) session
 	// instead of a new one, as mstsc /admin does. Windows decides whether the
 	// request is granted: the account still needs the right to log on, and what

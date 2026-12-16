@@ -54,6 +54,7 @@ var (
 	hitSettingsPanelAutoOpen        = tree.ID(sftpHits, "settings-panel-auto-open")
 	hitSettingsClearCompleted       = tree.ID(sftpHits, "settings-clear-completed")
 	hitSettingsTransferAutoOpen     = tree.ID(sftpHits, "settings-transfer-auto-open")
+	hitSettingsPinnedSFTPTab        = tree.ID(sftpHits, "settings-pinned-sftp-tab")
 	hitSettingsDirectoryTree        = tree.ID(sftpHits, "settings-directory-tree")
 	hitSettingsPanelLeft            = tree.ID(sftpHits, "settings-panel-left")
 	hitSettingsPanelRight           = tree.ID(sftpHits, "settings-panel-right")
@@ -69,6 +70,7 @@ var (
 	hitSettingsDownloadAsk          = tree.ID(sftpHits, "settings-download-ask")
 	hitSettingsReceiveQuiet         = tree.ID(sftpHits, "settings-receive-quiet")
 	hitSettingsSZOverwrite          = tree.ID(sftpHits, "settings-sz-overwrite")
+	hitSettingsDropRZ               = tree.ID(sftpHits, "settings-drop-rz")
 	hitSettingsPreviewMinus         = tree.ID(sftpHits, "settings-preview-minus")
 	hitSettingsPreviewValue         = tree.ID(sftpHits, "settings-preview-value")
 	hitSettingsPreviewPlus          = tree.ID(sftpHits, "settings-preview-plus")
@@ -505,6 +507,7 @@ func (state *State) paintFilesSettings(page *settingsPage) {
 				components.ButtonAction{ID: hitSettingsFollowSetup, Label: m.FilesFollowSetupCopy, Variant: components.ButtonDefault})
 		})
 		page.group(m.FilesWindowGroup, func() {
+			page.toggleRow(m.FilesPinnedTab, m.FilesPinnedTabDescription, state.sftpPinnedTab, hitSettingsPinnedSFTPTab)
 			labels := [...]string{m.FilesSortName, m.FilesSortCreatedDesc, m.FilesSortCreatedAsc, m.FilesSortModifiedDesc, m.FilesSortModifiedAsc, m.FilesSortSizeAsc, m.FilesSortSizeDesc}
 			settingsSelectRow(page, m.FilesDefaultSort, m.FilesDefaultSortDescription, &state.sftpDefaultSort, []int{0, 1, 2, 3, 4, 5, 6}, func(i int) string { return labels[i] }, nil, state.save)
 			page.toggleRow(m.FilesDirectoryTree, "", state.sftpDirectoryTree, hitSettingsDirectoryTree)
@@ -550,6 +553,7 @@ func (state *State) paintFilesSettings(page *settingsPage) {
 				page.toggleRow(m.FilesReceiveQuiet, m.FilesReceiveQuietDescription, state.terminalReceiveQuiet, hitSettingsReceiveQuiet)
 			}
 			page.toggleRow(m.FilesSZOverwrite, m.FilesSZOverwriteDescription, state.szOverwrite, hitSettingsSZOverwrite)
+			page.toggleRow(m.FilesDropRZ, m.FilesDropRZDescription, !state.sftpDropRZOff, hitSettingsDropRZ)
 			page.toggleRow(m.FilesDownloadByHostDate, m.FilesDownloadByHostDateDescription, state.sftpDownloadByHostDate, hitSettingsDownloadByHostDate)
 			settingsChoiceRow(page, m.FilesParallel, "", &state.sftpParallel, settingsParallelChoices[:], state.settingsParallelLabel,
 				func() { state.applySFTPSettings(); state.save() }, nil)
@@ -580,6 +584,16 @@ func (state *State) clickFilesSettings(id gfx.ID) bool {
 		state.save()
 	case hitSettingsClearCompleted:
 		state.sftpClearCompleted = !state.sftpClearCompleted
+		state.save()
+	case hitSettingsPinnedSFTPTab:
+		state.sftpPinnedTab = !state.sftpPinnedTab
+		if !state.sftpPinnedTab {
+			// Turning the setting off hides the tab now, even while sub-tabs are
+			// open; a later entry from a session, host or palette reveals it again.
+			state.sftpPinnedTabRevealed = false
+		}
+		state.chrome.geometry.valid = false
+		state.leaveHiddenPinnedSFTPTab()
 		state.save()
 	case hitSettingsDirectoryTree:
 		state.sftpDirectoryTree = !state.sftpDirectoryTree
@@ -617,6 +631,9 @@ func (state *State) clickFilesSettings(id gfx.ID) bool {
 		state.save()
 	case hitSettingsSZOverwrite:
 		state.szOverwrite = !state.szOverwrite
+		state.save()
+	case hitSettingsDropRZ:
+		state.sftpDropRZOff = !state.sftpDropRZOff
 		state.save()
 	case hitSettingsReceiveQuiet:
 		state.terminalReceiveQuiet = !state.terminalReceiveQuiet
@@ -751,7 +768,11 @@ func (state *State) restoreSFTPSettings(saved savedState) {
 	state.sftpPanelAutoOpen = saved.SFTPPanelAutoOpen
 	state.sftpClearCompleted = saved.SFTPClearCompleted
 	state.sftpTransferAutoOpenOff = saved.SFTPTransferAutoOpenOff
+	state.sftpPinnedTab = saved.SFTPPinnedTab
+	state.sftpPinnedTabRevealed = false
 	state.sftpDirectoryTree = saved.SFTPDirectoryTree
+	state.chrome.geometry.valid = false
+	state.leaveHiddenPinnedSFTPTab()
 	state.sftpRenameOnClick = saved.SFTPRenameOnClick
 	state.sftpShowHidden = !saved.SFTPHiddenOff
 	state.sftpLocalShowHidden = saved.SFTPLocalShowHidden
@@ -764,6 +785,7 @@ func (state *State) restoreSFTPSettings(saved savedState) {
 	// cleared (or never set) cannot leave terminal receives unasked.
 	state.terminalReceiveQuiet = saved.TerminalReceiveQuiet && state.sftpDownloadDirectory != ""
 	state.szOverwrite = saved.SZOverwrite
+	state.sftpDropRZOff = saved.SFTPDropRZOff
 	state.sftpDownloadByHostDate = saved.SFTPDownloadByHostDate
 	if saved.SFTPTransferFilter >= transferFilterAll && saved.SFTPTransferFilter < transferFilterCount {
 		state.transfers.filter = saved.SFTPTransferFilter

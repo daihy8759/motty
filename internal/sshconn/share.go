@@ -67,7 +67,7 @@ func (conn *Conn) Shared() bool {
 func (conn *Conn) letGo() bool {
 	if conn.owner != nil {
 		conn.owner.release(conn)
-		conn.endShare(nil, false)
+		conn.endShare(nil, false, false)
 		return true
 	}
 	conn.mu.Lock()
@@ -104,7 +104,7 @@ func (conn *Conn) release(child *Conn) {
 
 // endShare is the end of a shared tab: closed, with the reason if it did not
 // choose to leave.
-func (conn *Conn) endShare(err error, probeRefused bool) {
+func (conn *Conn) endShare(err error, probeRefused, probeEndedConnection bool) {
 	conn.mu.Lock()
 	if conn.status.Phase == PhaseClosed {
 		conn.mu.Unlock()
@@ -114,6 +114,7 @@ func (conn *Conn) endShare(err error, probeRefused bool) {
 	conn.status.Phase = PhaseClosed
 	conn.status.Err = err
 	conn.status.ProbeRefused = probeRefused
+	conn.status.ProbeRefusalEndedConnection = probeEndedConnection
 	conn.mu.Unlock()
 	conn.cancel()
 	conn.notify()
@@ -121,13 +122,13 @@ func (conn *Conn) endShare(err error, probeRefused bool) {
 }
 
 // endShares ends every tab that borrowed this connection, now that it is gone.
-func (conn *Conn) endShares(err error, probeRefused bool) {
+func (conn *Conn) endShares(err error, probeRefused, probeEndedConnection bool) {
 	conn.mu.Lock()
 	conn.terminated = true
 	shares := conn.shares
 	conn.shares = nil
 	conn.mu.Unlock()
 	for _, share := range shares {
-		share.endShare(err, probeRefused)
+		share.endShare(err, probeRefused, probeEndedConnection)
 	}
 }

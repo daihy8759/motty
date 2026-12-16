@@ -155,7 +155,7 @@ func (d *dashboardState) panelDefinitions() []monitoring.Panel {
 }
 
 func dashboardHostEligible(h Host) bool {
-	return h.isSSH() && !h.bootTerminal() && !h.interactiveOnly() && h.ID != localHostID
+	return h.isSSH() && !h.bootTerminal() && !h.probesDisabled() && h.ID != localHostID
 }
 
 func (s *State) dashboardPanel() *monitoring.Panel {
@@ -654,6 +654,11 @@ func (s *State) clickDashboard(id gfx.ID) bool {
 	}
 	p := s.dashboardPanel()
 	switch {
+	case id.Scope() == hitDashboardGPULayoutList && p != nil:
+		if h, ok := s.hostByID(uint32(item(id))); ok {
+			r := s.dashboardRow(p, h.CatalogID, int(d.body.Width))
+			r.gpuAll = !r.gpuAll
+		}
 	case id.Scope() == hitDashboardGPUSelect && p != nil:
 		if h, ok := s.hostByID(uint32(item(id) / remotestats.MaxGPUs)); ok {
 			r := s.dashboardRow(p, h.CatalogID, int(d.body.Width))

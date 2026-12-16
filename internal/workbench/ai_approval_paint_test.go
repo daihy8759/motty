@@ -10,12 +10,28 @@ import (
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/components"
 	"github.com/vivaui/viva/gfx"
+	"github.com/vivaui/viva/headless"
 	"github.com/vivaui/viva/style"
 	"motty/internal/ai/agent"
 	"motty/internal/ai/gate"
 	"motty/internal/ai/risk"
 	"motty/internal/i18n"
 )
+
+// openAIPanelView opens a headless window whose events go to the workbench, as
+// the application's window does.
+func openAIPanelView(t testing.TB, state *State) *headless.Session {
+	t.Helper()
+	view, err := headless.Open(state.WindowConfig(app.Config{
+		Width: 1400, Height: 900, Tree: Tree(), Paint: state.Paint, OnResize: state.Resize,
+		OnPointer: state.Pointer, OnKey: state.Key, OnShortcut: state.Shortcut, OnScroll: state.Scroll,
+		TextInput: state.AIPanelInput,
+	}), nil, headless.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return view
+}
 
 func TestApprovalButtonBackgroundStaysAboveTheCard(t *testing.T) {
 	for _, look := range []appearance{appearanceLight, appearanceDark} {

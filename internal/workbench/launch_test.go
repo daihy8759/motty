@@ -964,7 +964,6 @@ func TestAnXshellLinkAsksAndUsesItsPasswordOnce(t *testing.T) {
 
 func TestAnXftpLinkOpensTheFileWindow(t *testing.T) {
 	state, world, _ := launchState(t)
-	state.sftpOpenMode = sftpOpenTab
 	state.Launch([]string{"xftp://sftp://bob:secret@files.example.com:2222"})
 	state.Wake()
 	if state.modal != modalOpenLink || !strings.Contains(state.launchDescription(), "files.example.com") {
@@ -972,14 +971,18 @@ func TestAnXftpLinkOpensTheFileWindow(t *testing.T) {
 	}
 	state.Click(hitLaunchConnect)
 	state.Wake()
+	workspace := state.sftpWorkspace
+	if workspace == nil || workspace.closed {
+		t.Fatal("file workspace did not open")
+	}
 	open := 0
-	for _, w := range state.sftpWindows {
-		if !w.closed {
+	for _, tab := range workspace.allTabs() {
+		if tab != nil && !tab.isLocal() {
 			open++
 		}
 	}
 	if len(state.sessions) != 0 || open != 1 || len(world.configs) != 1 {
-		t.Fatalf("sessions %d, file windows %d, dials %d", len(state.sessions), open, len(world.configs))
+		t.Fatalf("sessions %d, file tabs %d, dials %d", len(state.sessions), open, len(world.configs))
 	}
 	config := world.configs[0]
 	if config.Host != "files.example.com" || config.Port != 2222 || config.User != "bob" {

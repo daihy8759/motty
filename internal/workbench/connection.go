@@ -609,6 +609,10 @@ type Options struct {
 	// the main and the bold text of the interface. Nil uses the platform's list,
 	// and an empty list where the platform cannot report a family's weights.
 	FontWeights func(family string) []int
+	// MonoFaceWeights lists the weights the primary font of a fixed-pitch face
+	// is installed with, the built-in terminal faces included. Nil uses the
+	// platform's list, and an empty list where the platform cannot report them.
+	MonoFaceWeights func(face gfx.MonoFace) []int
 	// SetInterfaceFont names the family the window's text is drawn in, or ""
 	// for the platform's own interface font, and the weights its main and bold
 	// text are drawn at (0 for the platform's own); it reports whether the
@@ -781,6 +785,9 @@ func (options Options) withDefaults() Options {
 	if options.FontWeights == nil {
 		options.FontWeights = app.FontWeights
 	}
+	if options.MonoFaceWeights == nil {
+		options.MonoFaceWeights = app.MonoFaceWeights
+	}
 	if options.SetInterfaceFont == nil {
 		options.SetInterfaceFont = app.SetInterfaceFont
 	}
@@ -907,6 +914,15 @@ func (state *State) startConnectionMode(session *Session, host Host, automatic b
 func (state *State) startConnectionWithSize(session *Session, host Host, automatic bool, resize *desktopTarget) {
 	if state.appAccessBlocked() {
 		return
+	}
+	if !host.isLocal() && state.connectionNeedsVaultIdentities(host) {
+		if automatic {
+			// A restore or retry runs without the user asking for a key, so it
+			// may use only a store that is already unlocked.
+			_ = state.tryLoadVaultIdentities()
+		} else {
+			_ = state.loadVaultIdentities()
+		}
 	}
 	if workspaceID, _, ok := state.deck.PaneForSession(layoutcore.SessionID(session.ID)); ok {
 		state.clearWorkspaceBroadcast(workspaceID)
@@ -1113,6 +1129,10 @@ func (session *Session) freezeDialedSSHPolicy(host Host) {
 // session's path. valid is false when the route is broken, and the config then
 // has no host to dial.
 func (state *State) sshConfigFor(session *Session, host Host) (config sshconn.Config, valid bool) {
+	// Reading stored keys needs the vault key. A store that is already unlocked
+	// answers here; a locked one waits for the user to open a key surface or
+	// start a connection, never for a background dial.
+	_ = state.tryLoadVaultIdentities()
 	config, route, valid := state.hostCatalog.sshConfigFor(host, session.host, state.connectionEnv(state.notifyFor(session)))
 	// A hardware security key signs through an agent. The window prepares one
 	// lazily, only when an identity turns out to be an sk-* key, and releases
@@ -1153,9 +1173,21 @@ func (state *State) connectionEnv(notify func()) connectEnv {
 	env.SSHDebugLog = state.writeSSHDebugLog
 	env.SSHDebugEnabled = state.sshDebugLogEnabled
 	if state.secrets.vault != nil {
-		env.Passwords = state.secrets.vault
+		env.Passwords = connectionSecrets{vault: state.secrets.vault}
 	}
 	return env
+}
+
+// connectionSecrets is the vault as a dial reads it: only a key already in
+// memory answers. The caller loads the key before a user-started connection
+// (see startConnectionWithSize) and tries without prompting for an automatic
+// one; a dial itself never opens an unlock prompt.
+type connectionSecrets struct {
+	vault *vault.Vault
+}
+
+func (secrets connectionSecrets) Get(name string) (string, bool, error) {
+	return secrets.vault.GetIfKeyLoaded(name)
 }
 
 // writeSSHDebugLog records one redacted connection trace line. The text comes
@@ -1219,8 +1251,8 @@ func (state *State) shareFrom(session *Session, host Host, only uint32) (Connect
 		// The saved host may have been edited since this transport was opened.
 		// Compare its dialed account/address, not the next connection's settings.
 		if other.ID == session.ID || other.conn == nil || !sameSharingHost(other, session) ||
-			other.Address != address || !session.sameSSHPolicy(other) ||
-			!permitsExtraChannels(other.conn) {
+			other.Address != address || other.host.linkOrigin != host.linkOrigin ||
+			!session.sameSSHPolicy(other) || !permitsExtraChannels(other.conn) {
 			// An unidentified host may allow only one session: borrowing its
 			// transport for another shell or file window would kill the shell
 			// already on it, so that tab dials its own connection instead.
@@ -1260,6 +1292,7 @@ func (state *State) finishStartingConnection(session *Session, automatic bool) {
 	session.busy = true
 	session.tone = toneBusy
 	session.stage, session.since, session.finished = stageConnect, state.now(), 0
+	session.endedAt = time.Time{}
 	session.showLog, session.serverVersion, session.method = false, "", ""
 	session.err, session.shellFailed, session.keptAfterShell = nil, false, false
 	session.agentErr = nil
@@ -1300,6 +1333,7 @@ func (state *State) finishStartingConnection(session *Session, automatic bool) {
 // connection goroutine asked for, so Paint only ever reads state. It does
 // nothing for sessions whose status is unchanged and whose shell is quiet.
 func (state *State) Wake() {
+	defer state.syncWindowTitle()
 	// Every session this pass pumps shares one window of parse time, and the
 	// pass ends with it; see pumpBudget.
 	state.pumpOpen = false
@@ -1538,6 +1572,9 @@ func (state *State) apply(session *Session, status sshconn.Status) {
 		session.passwordSaveChoice = false
 		state.rememberSecret(session)
 		state.ensureSessionContextSFTP(session)
+		if previousPhase != sshconn.PhaseConnected {
+			state.autoOpenMonitor(session)
+		}
 		if w := state.sftpWorkspace; w != nil && !w.closed {
 			for _, tab := range w.allTabs() {
 				if !tab.isLocal() && !tab.ownsConnection && tab.sourceSessionID == session.ID {
@@ -1710,30 +1747,54 @@ func shouldAdoptSystem(known, reported sshconn.RemoteSystem, provisional bool) b
 	return !provisional || known == sshconn.SystemUnknown
 }
 
-// adoptProbeRefusal keeps a host whose server ended the connection on the
-// client's own probes to the interactive session, the only kind it permits. The
-// retry that follows, automatic or by Enter, then opens a shell instead of
-// asking the server the same question again.
+// adoptProbeRefusal records what a refused command probe proves about the
+// host. A server that ended the connection around the probe permits only the
+// interactive session, so the host is confined to it and the retry opens a
+// shell without asking again. A server that refused exec on a live connection
+// only proved that command sessions are unavailable: it accepted the session
+// channel, so a file transport such as SFTP may still work. Such a host stops
+// background commands (ProbesRefused) and keeps file transfers.
 //
 // A server that has run one of the client's probes permits them, so a close
 // that follows a failed probe is the link's, not the server's: a poor network
 // ends connections in the middle of a probe just as a gateway does. Such a host
-// is never saved as interactive-only for it.
+// is never confined for it.
 func (state *State) adoptProbeRefusal(session *Session, status sshconn.Status) {
 	if !status.ProbeRefused || session.host.ProbesAnswered || !session.host.isSSH() || session.host.interactiveOnly() {
 		return
 	}
-	state.setHostInteractiveOnly(session)
-	// A server can refuse a probe without ending the connection (the gateway
-	// stays connected through login and closes later when the asset shell
-	// exits). Say so as soon as the host's policy changes, not only on a
-	// failure that may never reach this tab's screen.
-	if status.Phase == sshconn.PhaseConnected {
-		if t := session.term; t != nil && !t.probeRefusalTold {
-			t.sayAbovePrompt(sgrWarn, state.messages.ConnProbeRefused)
-			t.probeRefusalTold = true
+	if status.ProbeRefusalEndedConnection {
+		state.setHostInteractiveOnly(session)
+		return
+	}
+	if session.host.ProbesRefused {
+		return
+	}
+	state.setHostProbesRefused(session)
+	if t := session.term; t != nil && !t.probeRefusalTold {
+		t.sayAbovePrompt(sgrWarn, state.messages.ConnProbesRefused)
+		t.probeRefusalTold = true
+	}
+}
+
+// setHostProbesRefused records on this tab, the saved host and every other tab
+// open on it that the server refused command probes without closing.
+func (state *State) setHostProbesRefused(session *Session) {
+	session.host.ProbesRefused = true
+	if session.HostID != 0 {
+		for index := range state.hosts {
+			if state.hosts[index].ID == session.HostID {
+				state.hosts[index].ProbesRefused = true
+				break
+			}
+		}
+		for index := range state.sessions {
+			if state.sessions[index].HostID == session.HostID {
+				state.sessions[index].host.ProbesRefused = true
+			}
 		}
 	}
+	state.save()
 }
 
 // adoptProbesAnswered records on the host that its server ran a command probe,
@@ -1820,11 +1881,20 @@ func (state *State) tell(session *Session, stage announcement, status sshconn.St
 		}
 	case toldEnded:
 		if status.Phase == sshconn.PhaseClosed && status.Err == nil {
-			t.say(sgrMuted, m.ConnClosed)
+			state.sayEndSummary(session, sgrMuted, m.ConnClosed)
 			return
 		}
 		state.tellFailure(session, status)
 	}
+}
+
+// markEnded records the wall-clock moment this attempt ended. The first ending
+// wins so the shell and connection notices racing for the summary share it.
+func (state *State) markEnded(session *Session) time.Time {
+	if session.endedAt.IsZero() {
+		session.endedAt = state.wallNow()
+	}
+	return session.endedAt
 }
 
 func formatEndpoint(endpoint sshconn.Endpoint) string {
@@ -1836,7 +1906,7 @@ func (state *State) tellFailure(session *Session, status sshconn.Status) {
 	t, m := session.term, state.messages
 	switch {
 	case errors.Is(status.Err, sshconn.ErrHostKeyChanged) || errors.Is(status.Err, sshconn.ErrHostKeyRejected) && (status.HostKey.Type == rdpCertificateType || status.HostKey.Type == spiceCertificateType) && len(status.HostKey.Known) > 0:
-		t.say(sgrFail, m.ConnChangedTitle)
+		state.sayEndSummary(session, sgrFail, m.ConnChangedTitle)
 		t.say("", "")
 		if status.HostKey.Type == vncServerKeyType {
 			t.say("", state.vncKeyDescription(status.HostKey))
@@ -1857,22 +1927,22 @@ func (state *State) tellFailure(session *Session, status sshconn.Status) {
 			t.say(sgrMuted, fmt.Sprintf(m.ConnChangedHintFmt, status.HostKey.File))
 		}
 	case errors.Is(status.Err, sshconn.ErrHostKeyRejected):
-		t.say(sgrFail, m.ConnRejected)
+		state.sayEndSummary(session, sgrFail, m.ConnRejected)
 	case errors.Is(status.Err, sshconn.ErrCanceled):
-		t.say(sgrFail, m.ConnCanceled)
+		state.sayEndSummary(session, sgrFail, m.ConnCanceled)
 	case errors.Is(status.Err, sshconn.ErrTooManyAuthAttempts):
-		t.say(sgrFail, m.ConnTooManyAuthAttempts)
+		state.sayEndSummary(session, sgrFail, m.ConnTooManyAuthAttempts)
 	case errors.Is(status.Err, sshconn.ErrAuthFailed):
 		if status.AgentErr != nil {
 			// The login offered the server nothing it could accept because
 			// the agent never supplied a key: saying the server refused the
 			// credentials would blame it for a key it never saw.
-			t.say(sgrFail, m.ConnAgentNoKey)
+			state.sayEndSummary(session, sgrFail, m.ConnAgentNoKey)
 			break
 		}
-		t.say(sgrFail, m.ConnAuthFailed)
+		state.sayEndSummary(session, sgrFail, m.ConnAuthFailed)
 	default:
-		t.say(sgrFail, fmt.Sprintf(m.ConnFailedFmt, status.Err))
+		state.sayEndSummary(session, sgrFail, fmt.Sprintf(m.ConnFailedFmt, status.Err))
 	}
 	if status.ProbeRefused && session.host.interactiveOnly() && !t.probeRefusalTold {
 		t.say(sgrWarn, m.ConnProbeRefused)

@@ -164,7 +164,7 @@ func (conn *Conn) OpenShell(config ShellConfig) (*Shell, error) {
 	}
 	session, err := client.NewSession()
 	if err != nil {
-		return nil, fmt.Errorf("open session: %w", normalizeServerError(err))
+		return nil, fmt.Errorf("open session: %w", shellStartError(err))
 	}
 	// A gateway with its own menu may end the connection on an env request it
 	// does not implement, before the shell ever starts, so only a standard
@@ -173,7 +173,7 @@ func (conn *Conn) OpenShell(config ShellConfig) (*Shell, error) {
 	// then reports, but staying connected comes first. A refusal is harmless.
 	_, localeConfigured := config.SetEnv["LANG"]
 	if !localeConfigured && !config.SkipUTF8Locale &&
-		(conn.config.SendLocale || !conn.config.interactiveOnly() && standardImplementation(conn.Status().ServerVersion)) {
+		(conn.config.SendLocale || !conn.commandSessionsDisabled() && standardImplementation(conn.Status().ServerVersion)) {
 		err := conn.optionalShellRequest(func() error { return session.Setenv("LANG", utf8Locale()) })
 		if transportGone(err) {
 			session.Close()
@@ -187,7 +187,7 @@ func (conn *Conn) OpenShell(config ShellConfig) (*Shell, error) {
 	// says which terminal this is: a program that reaches the desktop only
 	// through the terminal, such as a multiplexer forwarding a notification,
 	// has to tell one terminal from another.
-	if !conn.config.interactiveOnly() && standardImplementation(conn.Status().ServerVersion) {
+	if !conn.commandSessionsDisabled() && standardImplementation(conn.Status().ServerVersion) {
 		setDefault := func(name, value string) {
 			if _, configured := config.SetEnv[name]; !configured {
 				_ = session.Setenv(name, value)

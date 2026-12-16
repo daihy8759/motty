@@ -624,6 +624,7 @@ func (catalog *hostCatalog) sshConfigFor(host, proxyHost Host, env connectEnv) (
 		Authentication:          make(map[sshconn.Endpoint]sshconn.Authentication, 1),
 		InteractiveOnly:         host.InteractiveOnly,
 		SendLocale:              host.SendLocale,
+		ProbesRefused:           host.ProbesRefused,
 		DeviceConsole:           host.DeviceConsole,
 		Notify:                  env.Notify,
 		DebugLog:                env.SSHDebugLog,
@@ -675,7 +676,7 @@ func (catalog *hostCatalog) sshConfigFor(host, proxyHost Host, env connectEnv) (
 func (catalog *hostCatalog) keepAliveFor(host Host) sshconn.KeepAliveConfig {
 	options := host.SSHOptions
 	if options != nil && (options.ServerAliveInterval != nil || options.ServerAliveCountMax != nil) {
-		config := sshconn.KeepAliveConfig{UseTCP: host.interactiveOnly()}
+		config := sshconn.KeepAliveConfig{UseTCP: host.probesDisabled()}
 		if options.ServerAliveInterval != nil {
 			config.Interval = time.Duration(*options.ServerAliveInterval) * time.Second
 		} else {
@@ -696,7 +697,7 @@ func (catalog *hostCatalog) keepAliveFor(host Host) sshconn.KeepAliveConfig {
 		// dead. An interactive-only host uses the same count for its TCP
 		// keepalive.
 		count := 3
-		return sshconn.KeepAliveConfig{Interval: catalog.connectionKeepAlive, CountMax: &count, UseTCP: host.interactiveOnly()}
+		return sshconn.KeepAliveConfig{Interval: catalog.connectionKeepAlive, CountMax: &count, UseTCP: host.probesDisabled()}
 	}
 	return sshconn.KeepAliveConfig{}
 }
@@ -760,6 +761,7 @@ func decodeHosts(saved []savedHost, known map[string]uint32, next uint32) (hosts
 			ID: id, CatalogID: entry.ID, Label: entry.Label, Group: strings.TrimSpace(entry.Group), Notes: restoredHostNotes(entry.Notes),
 			Address: entry.Address, User: entry.User, Port: entry.Port, System: sshconn.ParseRemoteSystem(entry.System),
 			ProbesAnswered: entry.ProbesAnswered,
+			ProbesRefused:  entry.ProbesRefused,
 		}
 		if !host.applyTransport(entry.savedTransport) || !validWSLEndpoint(host) {
 			if !kept {

@@ -159,6 +159,7 @@ func loginExpectRecordingSession(t *testing.T, now *time.Duration) (*State, *fak
 	options.Invalidate = func() {}
 	options.Now = func() time.Duration { return *now }
 	state := newTestState(t, options)
+	state.closeOnEnd = closeOnEndKeep
 	state.hosts[0].LoginExpect = &loginexpect.Config{Enabled: true, Steps: []loginexpect.Step{
 		{Expect: "Password: ", Sensitive: true, AppendEnter: true, Timeout: time.Second},
 	}}

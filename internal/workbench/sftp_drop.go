@@ -1,19 +1,23 @@
 package workbench
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"os"
-	"path"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/vivaui/viva/components"
 	"github.com/vivaui/viva/gfx"
 	"motty/internal/localshell"
 	"motty/internal/sftpclient"
+	"motty/internal/shellkind"
 	"motty/internal/sshconn"
+	"motty/internal/zmodem"
 )
 
 // paintSFTPDropOverlay is presentation only: it declares no hits, so the file
@@ -81,7 +85,7 @@ func (state *State) paintSFTPDropOverlayWithIcon(canvas *gfx.Canvas, bounds gfx.
 	canvas.LabelCenter(label, text, textStyle)
 }
 
-// Files dragged in from the system. Over the file panel they are uploaded: onto a
+// Files dragged in from the system are copied locally or uploaded: onto a
 // folder row into that folder, anywhere else on the panel into the folder on
 // show. Over the terminal of a server they are uploaded into the folder the
 // shell is in. Over the terminal of a shell on this computer they are typed as
@@ -92,22 +96,27 @@ func (state *State) pointInContext(x, y float32) bool {
 	return state.contextRect.Width > 0 && pointInRect(x, y, state.contextRect)
 }
 
-// dropPanel is the file panel of the active session when it can take an upload
-// at the point: it shows the server's files, is not busy with a dialog or the
-// editor, and the point is on it.
-func (state *State) dropPanel(x, y float32) (*Session, *sftpView) {
-	if state.activeSection != sectionTerminal || state.modal != modalNone || !state.pointInContext(x, y) {
-		return nil, nil
+// dropPanel returns the visible file panel when its current side can take files.
+func (state *State) dropPanel(x, y float32) *sftpView {
+	if state.modal != modalNone || !state.pointInContext(x, y) {
+		return nil
 	}
-	session, ok := state.sessionByIDPointer(state.activeSessionID)
-	if !ok || session.files == nil || session.conn == nil {
-		return nil, nil
+	session := state.contextSession()
+	if session == nil || session.files == nil {
+		return nil
 	}
 	view := session.files
-	if view.local || view.dialog != sftpDialogNone || view.editPath != "" || view.path == "" {
-		return nil, nil
+	if view.dialog != sftpDialogNone || view.editPath != "" || view.active().path == "" {
+		return nil
 	}
-	return session, view
+	if view.local {
+		if view.localBusy || view.lfolder.searching() || view.lfolder.navigation.id != 0 {
+			return nil
+		}
+	} else if session.conn == nil || view.worker == nil {
+		return nil
+	}
+	return view
 }
 
 // dropFolderRow is the row of a folder under the pointer, or -1.
@@ -120,9 +129,9 @@ func (state *State) dropFolderRow(view *sftpView, target gfx.ID) int {
 		if target.Scope() != hitSFTPEntryList {
 			return -1
 		}
-		index = view.first + item(target)
+		index = folder.first + item(target)
 	}
-	if view.searching() || index < 0 || index >= len(view.rows) || !view.rows[index].entry.IsDir() {
+	if folder.searching() || index < 0 || index >= len(folder.rows) || !folder.rows[index].entry.IsDir() {
 		return -1
 	}
 	return index
@@ -195,7 +204,7 @@ func (state *State) fileDropOnPage(event gfx.FileDropEvent) gfx.EventResult {
 	}
 	switch event.Phase {
 	case gfx.FileDropOver:
-		if _, view := state.dropPanel(event.X, event.Y); view != nil {
+		if view := state.dropPanel(event.X, event.Y); view != nil {
 			row := state.dropFolderRow(view, event.Target)
 			changed := !view.dropping || view.dropRow != row
 			view.dropping, view.dropRow = true, row
@@ -218,13 +227,20 @@ func (state *State) fileDropOnPage(event gfx.FileDropEvent) gfx.EventResult {
 		if state.clearTerminalDrop() {
 			repaint = true
 		}
-		return gfx.EventResult{Handled: state.terminalTakesPaths(event.X, event.Y) || state.recordingDropArea(), Repaint: repaint}
+		return gfx.EventResult{Handled: state.terminalTakesPaths(event.X, event.Y) || state.recordingDropArea(event.X, event.Y), Repaint: repaint}
 	}
 	repaint := state.clearDrop()
-	if _, view := state.dropPanel(event.X, event.Y); view != nil {
-		remoteDir := view.path
+	if view := state.dropPanel(event.X, event.Y); view != nil {
+		folder := view.active()
+		targetDir := folder.path
 		if row := state.dropFolderRow(view, event.Target); row >= 0 {
-			remoteDir = path.Join(view.path, view.rows[row].entry.Name)
+			targetDir = joinSFTPPath(view.local, folder.path, folder.rows[row].entry.Name)
+		}
+		if view.local {
+			if len(event.Paths) > 0 {
+				state.copyLocalDrop(view, event.Paths, targetDir)
+			}
+			return gfx.EventResult{Handled: len(event.Paths) > 0, Repaint: true}
 		}
 		queued := 0
 		var batch []uint64
@@ -237,7 +253,7 @@ func (state *State) fileDropOnPage(event gfx.FileDropEvent) gfx.EventResult {
 				}
 				continue
 			}
-			if id := state.queueSFTPUploadTo(view, local, info.IsDir(), remoteDir); id != 0 {
+			if id := state.queueSFTPUploadTo(view, local, info.IsDir(), targetDir); id != 0 {
 				queued++
 				batch = append(batch, id)
 			} else if firstError == "" {
@@ -246,7 +262,7 @@ func (state *State) fileDropOnPage(event gfx.FileDropEvent) gfx.EventResult {
 		}
 		view.recordUploadBatch(batch)
 		if queued > 0 {
-			view.status = fmt.Sprintf(state.messages.Tools.DropUploadingFmt, queued, remoteDir)
+			view.status = fmt.Sprintf(state.messages.Tools.DropUploadingFmt, queued, targetDir)
 		}
 		if firstError != "" {
 			view.errorText = firstError
@@ -259,6 +275,9 @@ func (state *State) fileDropOnPage(event gfx.FileDropEvent) gfx.EventResult {
 		return gfx.EventResult{Handled: len(paths) > 0, Repaint: true}
 	}
 	if upload, ok := state.terminalUploadAt(event.X, event.Y); ok {
+		if state.uploadToTerminalWithRZ(upload, event.Paths) {
+			return gfx.EventResult{Handled: true, Repaint: true}
+		}
 		return gfx.EventResult{Handled: state.uploadToTerminalFolder(upload, event.Paths), Repaint: true}
 	}
 	if state.terminalTakesPaths(event.X, event.Y) {
@@ -266,7 +285,7 @@ func (state *State) fileDropOnPage(event gfx.FileDropEvent) gfx.EventResult {
 		session.term.send([]byte(quotedPaths(event.Paths, session.wslDistro()) + " "))
 		return gfx.EventResult{Handled: true, Repaint: true}
 	}
-	if state.recordingDropArea() && len(event.Paths) == 1 {
+	if state.recordingDropArea(event.X, event.Y) && len(event.Paths) == 1 {
 		state.openRecording(event.Paths[0])
 		return gfx.EventResult{Handled: true, Repaint: true}
 	}
@@ -340,6 +359,112 @@ func (state *State) terminalUploadAt(x, y float32) (terminalDrop, bool) {
 		return terminalDrop{}, false
 	}
 	return terminalDrop{session: session.ID, bounds: bounds, directory: directory}, true
+}
+
+// probeShellRZ asks the host whether the shell can run rz, so files dropped on
+// the terminal can be sent with it as the shell's own user. The answer runs on
+// its own goroutine: the window keeps painting while the server answers.
+func (state *State) probeShellRZ(session *Session) {
+	if session == nil || session.isLocal() || session.conn == nil || session.containerCommand != "" {
+		return
+	}
+	prober, ok := session.conn.(interface{ ProbeRZ(context.Context) bool })
+	if !ok {
+		return
+	}
+	id, conn := session.ID, session.conn
+	session.shellRZAvailable, session.shellRZProbed = false, false
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		defer cancel()
+		available := prober.ProbeRZ(ctx)
+		state.aiPost(func(state *State) {
+			current, ok := state.sessionByIDPointer(id)
+			if !ok || current.conn != conn || current.term == nil {
+				return
+			}
+			current.shellRZAvailable, current.shellRZProbed = available, true
+		})
+	}()
+}
+
+// terminalDropShellReady reports whether the terminal can take a command
+// line: it is a POSIX shell stopped at its own prompt, with no program or
+// pending line owning the keys. armed lets the dropped job itself check for
+// that prompt: its own hold and pending rz job are not a sign of other work.
+func (state *State) terminalDropShellReady(session *Session, armed bool) bool {
+	t := session.term
+	if t == nil || t.shell == nil || t.ended || session.containerCommand != "" ||
+		t.exec != nil || session.transfer.phase != transferNone ||
+		(!armed && (t.transferHoldsInput || session.rzsz != nil)) ||
+		t.injection.holding() || t.login.running || t.login.line != "" ||
+		t.pasteQueue.active || t.screen.Modes().AltScreen || t.screen.KeyboardFlags() != 0 {
+		return false
+	}
+	if kind := t.shellKind(); kind != shellkind.POSIX && kind != shellkind.Unknown {
+		return false
+	}
+	if (t.commandReporting || t.folderIntegrationSeen) && t.promptIdle() && !t.promptDirty {
+		return true
+	}
+	return t.execQuiet(false) && t.idleNestedShellPrompt(state.now())
+}
+
+// uploadToTerminalWithRZ sends dropped files with rz in the terminal's shell,
+// so they are written as the shell's current user wherever that user may be
+// (after su, for instance). It reports false when the drop should take the
+// SFTP path instead: the setting is off, the host has no rz, the shell is not
+// at a prompt, a dropped item is a folder or too large, or the job could not
+// be armed.
+func (state *State) uploadToTerminalWithRZ(upload terminalDrop, paths []string) bool {
+	session, ok := state.sessionByIDPointer(upload.session)
+	if !ok || state.sftpDropRZOff || session.containerCommand != "" ||
+		!session.shellRZProbed || !session.shellRZAvailable || !state.terminalDropShellReady(session, false) {
+		return false
+	}
+	if len(paths) == 0 || len(paths) > maxSendFiles {
+		return false
+	}
+	command, err := rzszShellCommand(true, upload.directory, false)
+	if err != nil {
+		return false
+	}
+	files := make([]zmodem.SendFile, 0, len(paths))
+	opened := make([]*os.File, 0, len(paths))
+	abandon := func() bool {
+		for _, file := range opened {
+			file.Close()
+		}
+		return false
+	}
+	var total int64
+	for _, local := range paths {
+		info, err := os.Stat(local)
+		if err != nil || !info.Mode().IsRegular() || info.Size() > maxSendSize {
+			return abandon()
+		}
+		file, err := os.Open(local)
+		if err != nil {
+			return abandon()
+		}
+		opened = append(opened, file)
+		files = append(files, zmodem.SendFile{
+			Name: filepath.Base(local), Size: info.Size(), ModTime: info.ModTime(), Mode: uint32(info.Mode().Perm()), Source: file,
+		})
+		total += info.Size()
+	}
+	job := &rzszJob{
+		sessionID:     session.ID,
+		upload:        true,
+		drop:          true,
+		dropDirectory: upload.directory,
+		dropTotal:     len(paths),
+		sources:       opened,
+		engine:        zmodem.NewSender(files, zmodem.SendOptions{}),
+		bytes:         total,
+	}
+	job.store(rzszSnapshot(session, job))
+	return state.armRZSZ(session, job, command)
 }
 
 // uploadToTerminalFolder queues the dropped files into the folder the terminal's

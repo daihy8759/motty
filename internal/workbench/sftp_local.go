@@ -403,7 +403,16 @@ func (state *State) applyLocalListing(view *sftpView, listing localListing, seq 
 	view.errorText = ""
 	if view.detached != nil {
 		view.setItemCountStatus(state.messages.SFTPItemsFmt, len(folder.rows))
+		if view.paneTab != nil {
+			if side, ok := view.detached.sideOfTab(view.paneTab); ok {
+				if other := view.detached.visibleTabOn(1 - side); other != nil && !other.isLocal() {
+					state.rememberSFTPLastLocal(other.session.host, other.session.Address, listing.dir)
+				}
+			}
+		}
 		view.detached.browseListingCommittedForView(view, listing.dir)
+	} else if session, ok := state.sftpSession(view); ok && session.hasServer() {
+		state.rememberSFTPLastLocal(session.host, session.Address, listing.dir)
 	}
 }
 
@@ -729,6 +738,12 @@ func (state *State) submitLocalRename(view *sftpView, edit *sftpInlineRename, na
 // the panel's words. What has no wording of its own keeps the system's.
 func (state *State) localFileError(err error) string {
 	switch {
+	case errors.Is(err, errLocalCopyInside):
+		return state.messages.SFTPErrCopyInside
+	case errors.Is(err, sftpclient.ErrSymbolicLink):
+		return state.messages.SFTPErrCopySymlink
+	case errors.Is(err, sftpclient.ErrNotRegularFile):
+		return state.messages.SFTPErrCopySpecialFile
 	case errors.Is(err, os.ErrExist), errors.Is(err, sftpclient.ErrDestinationExists):
 		return state.messages.SFTPErrDirectoryExists
 	case errors.Is(err, os.ErrPermission):

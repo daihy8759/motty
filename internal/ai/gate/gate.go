@@ -33,7 +33,10 @@ type SessionInfo struct {
 	Address   string
 	Shell     shellkind.Kind
 	Active    bool
-	Ready     bool // a shell is open and can take commands, or a desktop is on show
+	Ready     bool // a shell is open or a desktop is on show
+	// TerminalReady describes the prompt independently of the connection.
+	// A busy shell is still a valid target for reads and file operations.
+	TerminalReady string
 	// Desktop is the protocol of a remote desktop session ("VNC", "RDP"), empty
 	// for a terminal. A desktop has no shell: the desktop tools work it.
 	Desktop string
@@ -170,8 +173,16 @@ type Gate struct {
 	// It is set wherever HostManageEnabled is, so reading the whole catalog is
 	// no more available than changing it.
 	HostWriteFullAccess bool
-	Backend             Backend
-	Policy              risk.Policy
+	// ForwardManageEnabled makes the saved port forward tools reachable through
+	// a backend that implements ForwardManageBackend. Only the window-free server
+	// sets it.
+	ForwardManageEnabled bool
+	// ForwardWriteFullAccess refuses both port forward tools outside ModeAllowAll.
+	// It is set wherever ForwardManageEnabled is, so reading the saved forwards
+	// is no more available than changing them.
+	ForwardWriteFullAccess bool
+	Backend                Backend
+	Policy                 risk.Policy
 	// Scope, when set, is the AutoUpTo of Policy that the user can change while
 	// the request runs: each decision reads it, so a change applies from the
 	// next action on. An approval already asked stays asked.
@@ -286,6 +297,9 @@ func (g Gate) Run(ctx context.Context, name string, raw []byte) Result {
 	}
 	if name == tools.NameHostQuery || name == tools.NameHostEdit {
 		return g.runHostManageTool(ctx, name, raw)
+	}
+	if name == tools.NameForwardList || name == tools.NameForwardUpdate {
+		return g.runForwardManageTool(ctx, name, raw)
 	}
 	// A backend whose view of the world comes from the saved state refreshes it
 	// once per call, so every lookup within this call sees one consistent read.
@@ -887,6 +901,8 @@ func formatSessions(sessions []SessionInfo, tabNumberRouting bool) string {
 		kind := ""
 		if s.Desktop != "" {
 			kind = " [" + s.Desktop + " remote desktop: use desktop_screenshot and desktop_act]"
+		} else if s.TerminalReady != "" {
+			kind = " [terminal_ready=" + s.TerminalReady + "]"
 		}
 		fmt.Fprintf(&b, "%s: %s %s [%s]%s%s%s%s %s\n", s.ID, s.Title, s.Address, state, active, kind, s.TabNumberMetadata(), selection, SessionHostMetadata(s))
 	}

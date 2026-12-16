@@ -134,3 +134,19 @@ func TestASecondSavedHostAtTheSameEndpointIsDialedNotShared(t *testing.T) {
 		t.Fatalf("sessions = %+v", state.sessions)
 	}
 }
+
+func TestLinkOriginDoesNotOfferTabSharing(t *testing.T) {
+	state := newTestState(t, testOptions(t))
+	host := state.hosts[0]
+	if host.CatalogID == "" {
+		t.Fatal("sample host has no catalog id")
+	}
+	host.ShareTabs = true
+	if state.tabShareFor(&Session{host: host}, sshconn.Config{}) == nil {
+		t.Fatal("ordinary host should offer tab sharing")
+	}
+	host.linkOrigin = 7
+	if state.tabShareFor(&Session{host: host}, sshconn.Config{}) != nil {
+		t.Fatal("link-opened host must not offer tab sharing")
+	}
+}

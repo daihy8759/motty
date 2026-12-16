@@ -544,7 +544,7 @@ func (s *codexSession) sendWithin(ctx context.Context, method string, params any
 func (s *codexSession) waitMCPReady(ctx context.Context) error {
 	wait, stop := context.WithTimeout(ctx, codexMcpReadyWait)
 	defer stop()
-	tick := time.NewTicker(10 * time.Millisecond)
+	tick := time.NewTicker(10 * time.Millisecond) //appaudit:allow bounded wait for the app-server's MCP startup status report
 	defer tick.Stop()
 	for {
 		s.mu.Lock()
@@ -751,7 +751,7 @@ var codexConversations = struct {
 func codexJanitor() {
 	codexConversations.once.Do(func() {
 		go func() {
-			for range time.Tick(codexJanitorEvery) {
+			for range time.Tick(codexJanitorEvery) { //appaudit:allow idle Codex conversation reaper runs while the process pool exists
 				cutoff := time.Now().Add(-codexIdleTimeout)
 				var stale []*codexConversation
 				codexConversations.Lock()

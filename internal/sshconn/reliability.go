@@ -364,9 +364,6 @@ func (conn *Conn) isLocalDisconnect() bool {
 }
 
 func (conn *Conn) closedError(waitErr error) error {
-	if conn.ctx.Err() != nil {
-		return nil
-	}
 	waitErr = normalizeServerError(waitErr)
 	conn.mu.Lock()
 	err := conn.disconnectErr

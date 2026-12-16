@@ -1,6 +1,7 @@
 package workbench
 
 import (
+	"fmt"
 	"slices"
 
 	"github.com/vivaui/viva/app"
@@ -14,6 +15,101 @@ import (
 // in this window (unavailable only in terminal-only popout windows).
 func (state *State) sftpManagersAvailable() bool {
 	return !state.terminalOnly
+}
+
+// pinnedSFTPTabVisible reports whether the top-bar File transfer tab is shown.
+// With "Show file transfer tab by default" on it is always shown; with it off
+// the tab stays out of the bar until the user enters the workspace from a
+// session, host or the command palette, and hides again once all sub-tabs close.
+func (state *State) pinnedSFTPTabVisible() bool {
+	if !state.sftpManagersAvailable() {
+		return false
+	}
+	return state.sftpPinnedTab || state.sftpPinnedTabRevealed && state.pinnedSFTPCount() > 0
+}
+
+// pinnedSFTPClosable reports whether hovering the top-bar File transfer tab
+// turns its count badge into a close-all button. This applies only when the
+// tab is not shown by default and currently holds one or more open sub-tabs.
+func (state *State) pinnedSFTPClosable() bool {
+	return state.sftpManagersAvailable() && !state.sftpPinnedTab && state.pinnedSFTPCount() > 0
+}
+
+// confirmCloseAllSFTPTabs asks for a destructive confirmation before closing
+// every open sub-tab in the SFTP workspace and hiding the top-bar tab.
+func (state *State) confirmCloseAllSFTPTabs() {
+	count := state.pinnedSFTPCount()
+	if !state.pinnedSFTPClosable() || count == 0 {
+		return
+	}
+	m := state.messages.SFTPWindow
+	description := fmt.Sprintf(m.CloseAllDescriptionFmt, count)
+	if state.sftpWorkspace != nil && state.sftpWorkspace.hasWork() {
+		description = fmt.Sprintf(m.CloseAllActiveDescriptionFmt, count)
+	}
+	state.openForm(formDialog{
+		title:       m.CloseAllTitle,
+		description: description,
+		submit:      m.CloseAllConfirm,
+		danger:      true,
+		run: func(state *State, _ *formDialog) string {
+			state.closeAllSFTPTabs()
+			return ""
+		},
+	})
+}
+
+// closeAllSFTPTabs closes every open sub-tab across both SFTP panes, hides the
+// top-bar File transfer tab when default visibility is off, and persists once.
+func (state *State) closeAllSFTPTabs() {
+	w := state.sftpWorkspace
+	if w == nil || w.closed {
+		return
+	}
+	w.closeConfirm = false
+	state.sftpPinnedTabRevealed = false
+	w.closingTab = nil
+	w.allowClose = nil
+	w.cancelDrag()
+	w.closeHeaderMenu()
+	w.ui.menuOpen = false
+	for _, tab := range w.allTabs() {
+		w.removePaneTab(tab, false)
+	}
+	state.chrome.geometry.valid = false
+	state.leaveHiddenPinnedSFTPTab()
+	state.save()
+	if state.options.Invalidate != nil {
+		state.options.Invalidate()
+	}
+}
+
+// leaveHiddenPinnedSFTPTab moves away from sectionSFTP when the pinned File
+// transfer tab is hidden (for example after closing its last sub-tab while
+// default visibility is disabled).
+func (state *State) leaveHiddenPinnedSFTPTab() {
+	if state.pinnedSFTPCount() == 0 {
+		state.sftpPinnedTabRevealed = false
+	}
+	if state.activeSection != sectionSFTP || state.pinnedSFTPTabVisible() {
+		return
+	}
+	switch {
+	case state.deck.ActiveWorkspace() != 0:
+		state.setActiveSection(sectionTerminal)
+	case len(state.documentTabs) > 0:
+		if state.documentTabByID(state.activeDocumentTab) == nil {
+			state.activeDocumentTab = state.documentTabs[len(state.documentTabs)-1].tabID
+		}
+		state.setActiveSection(sectionDocument)
+	case state.settingsTabShown():
+		state.setActiveSection(sectionSettings)
+	default:
+		state.setActiveSection(sectionHosts)
+	}
+	if state.options.Invalidate != nil {
+		state.options.Invalidate()
+	}
 }
 
 func (state *State) activeSFTPWindow() *sftpWindow {
@@ -36,7 +132,7 @@ func (state *State) sftpFileDialogOpen() bool {
 
 func (state *State) cycleWindowTabs(delta int) bool {
 	state.workspaceTabs = state.deck.Workspaces(state.workspaceTabs[:0])
-	pinnedStop := state.sftpManagersAvailable()
+	pinnedStop := state.pinnedSFTPTabVisible()
 	offset := 0
 	if pinnedStop {
 		offset = 1

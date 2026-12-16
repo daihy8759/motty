@@ -16,6 +16,7 @@ type HostGroupMessages struct {
 	InvalidName, Conflict, Missing                string
 	Move, Delete, Parent, TopLevel, Cycle         string
 	Pin, Unpin, MoveUp, MoveDown                  string
+	OpenAll                                       string
 	KeepParentFmt, KeepUngrouped                  string
 }
 
@@ -431,6 +432,7 @@ type Messages struct {
 	SettingsConnectionReconnectForever        string
 	SettingsSSHDebugLog                       string
 	SettingsSSHDebugLogDescription            string
+	SettingsMonitorAutoOpen                   string
 	SettingsCloseOnEnd                        string
 	SettingsCloseOnEndKeep                    string
 	SettingsCloseOnEndClean                   string
@@ -777,6 +779,7 @@ type Messages struct {
 	DeleteHostTitle                      string
 	DeleteHostDescriptionFmt             string
 	DeleteHostRoutesFmt                  string
+	DeleteHostEmptyGroupsFmt             string
 	DeleteHostConfirm                    string
 	HostDeleteBlockedForwardFmt          string
 	HostDeleteBlockedSessionFmt          string
@@ -849,15 +852,16 @@ type Messages struct {
 
 	// Accessible names of the window-bar buttons and tabs. LabelTerminalFmt
 	// names a terminal and takes its address.
-	LabelGitHub          string
-	LabelThemeToLight    string
-	LabelThemeToDark     string
-	LabelNewTab          string
-	NewTabConnectTo      string
-	MenuCloseOtherTabs   string
-	MenuCloseTabsToRight string
-	MenuCloseTabsBelow   string
-	MenuDuplicateTab     string
+	LabelGitHub           string
+	LabelThemeToLight     string
+	LabelThemeToDark      string
+	LabelNewTab           string
+	NewTabConnectTo       string
+	NewTabQuickConnectFmt string
+	MenuCloseOtherTabs    string
+	MenuCloseTabsToRight  string
+	MenuCloseTabsBelow    string
+	MenuDuplicateTab      string
 	// The tab menu names its two copy choices by what they will do: both read
 	// as "copy this tab" otherwise, and on a bastion the difference is a fresh
 	// login and asset pick. Duplicate Tab always dials a new connection; the
@@ -887,6 +891,7 @@ type Messages struct {
 
 	CloseLockedTabTitle           string
 	TabLockedHint                 string
+	TabSessionIDFmt               string
 	CloseLockedTabDescriptionFmt  string
 	CloseLockedTabsDescriptionFmt string
 	CloseTabsTitleFmt             string
@@ -998,6 +1003,9 @@ type Messages struct {
 	// caused: the server permits only an interactive session, so the host was
 	// kept to one and the retry can connect.
 	ConnProbeRefused string
+	// ConnProbesRefused explains a live refusal of the client's optional command
+	// probes: the host stops sending background probes but keeps file transfers.
+	ConnProbesRefused string
 
 	// Host key and password prompts.
 	HostKeyTitle                   string
@@ -1424,16 +1432,19 @@ type Messages struct {
 	// opens for itself because the session's transport refused another channel
 	// is being made. SFTPDedicatedFailedFmt is why that connection did not come
 	// up, and SFTPDedicatedCanceled says the user stopped it.
-	SFTPDedicatedConnecting    string
-	SFTPDedicatedFailedFmt     string
-	SFTPDedicatedCanceled      string
-	SFTPItemsFmt               string
-	SCPItemsFmt                string
-	SFTPDownloadedFmt          string
-	SFTPUploadTitle            string
-	SFTPUploadCanceled         string
-	SFTPUploadedFmt            string
-	SFTPCopiedFmt              string
+	SFTPDedicatedConnecting string
+	SFTPDedicatedFailedFmt  string
+	SFTPDedicatedCanceled   string
+	SFTPItemsFmt            string
+	SCPItemsFmt             string
+	SFTPDownloadedFmt       string
+	SFTPUploadTitle         string
+	SFTPUploadCanceled      string
+	SFTPUploadedFmt         string
+	SFTPCopiedFmt           string
+	// SFTPCopiedUnknownSizeFmt is the panel status for a direct folder copy
+	// whose byte count the server did not report.
+	SFTPCopiedUnknownSizeFmt   string
 	SFTPCopiedCountFmt         string
 	SFTPUploadDirectoryTitle   string
 	SFTPDownloadDirectoryTitle string
@@ -1483,6 +1494,10 @@ type Messages struct {
 	SFTPErrMoveInvalid          string
 	SFTPErrMoveSame             string
 	SFTPErrMoveInside           string
+	SFTPErrCopyInside           string
+	SFTPErrCopySymlink          string
+	SFTPErrCopySpecialFile      string
+	SFTPCopyingCountFmt         string
 	SFTPMovingFmt               string
 	SFTPMovedFmt                string
 	SFTPMovingCountFmt          string

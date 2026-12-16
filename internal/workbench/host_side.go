@@ -122,6 +122,10 @@ func (state *State) hostsLayout(width, height float32) hostsLayout {
 		X: layout.main.X, Y: layout.main.Y + headerHeight + hostsListTopGap,
 		Width: layout.main.Width, Height: max(layout.main.Height-headerHeight-hostsListTopGap, 0),
 	}
+	if state.hostView == hostViewList && len(state.hostTreeRows) > 0 {
+		layout.list.Y += hostColumnHeaderHeight
+		layout.list.Height = max(layout.list.Height-hostColumnHeaderHeight, 0)
+	}
 	if layout.sideVisible {
 		layout.sideHeader = gfx.Rect{X: layout.side.X, Y: layout.side.Y, Width: layout.side.Width - hostSideGutter, Height: hostSideHeaderHeight}
 		layout.sideTree = gfx.Rect{
@@ -487,9 +491,9 @@ func (state *State) declareHostsSide(layout hostsLayout) {
 		Width(layout.sideHeader.Width).Height(layout.sideHeader.Height).PadSides(0, 4, 0, 8).Gap(6).Items(ui.Center).Children(func() {
 		ui.Text(m.HostCatalog.Groups).FontSize(metrics.FontSizeS).Weight(gfx.WeightSemibold).Color(pal.muted).Ellipsis().Shrink(1)
 		ui.Spacer()
-		expand, collapse := state.hostGroupsExpansionActions()
-		state.declareIconButton(hitHostGroupsExpandAll, iconChevronsExpand, m.HostGroupActions.ExpandAll, !expand, iconButtonQuiet).Size(24, 24)
-		state.declareIconButton(hitHostGroupsCollapseAll, iconChevronsCollapse, m.HostGroupActions.CollapseAll, !collapse, iconButtonQuiet).Size(24, 24)
+		expand, collapse := state.hostSideExpansionActions()
+		state.declareIconButton(hitHostSideExpandAll, iconChevronsExpand, m.HostGroupActions.ExpandAll, !expand, iconButtonQuiet).Size(24, 24)
+		state.declareIconButton(hitHostSideCollapseAll, iconChevronsCollapse, m.HostGroupActions.CollapseAll, !collapse, iconButtonQuiet).Size(24, 24)
 	})
 
 	side.tree.RowHeight = hostSideRowHeight

@@ -115,6 +115,7 @@ func (state *State) runMenuAction(action shortcutAction) gfx.EventResult {
 	if state.closed || state.callbacksClosed.Load() || state.appAccessBlocked() {
 		return gfx.EventResult{}
 	}
+	defer state.syncWindowTitle()
 	result := state.executeShortcut(action)
 	if action == shortcutCopy && state.aiPanelVisible() {
 		if text, ok := state.ai.panel.aiTextSelectionText(); ok {

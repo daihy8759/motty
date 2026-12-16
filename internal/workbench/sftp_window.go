@@ -65,6 +65,10 @@ func (state *State) openSFTPWindow(source *Session) {
 	if source == nil || source.conn == nil || !source.hasServer() || source.phase != sshconn.PhaseConnected || state.terminalOnly {
 		return
 	}
+	if !state.sftpPinnedTab {
+		state.sftpPinnedTabRevealed = true
+		state.chrome.geometry.valid = false
+	}
 	w := state.ensureSFTPWorkspaceInitialized()
 	state.clearBroadcast()
 	state.setActiveSection(sectionSFTP)
@@ -263,6 +267,39 @@ func (w *sftpWindow) navigateSide(side int, location string) {
 		return
 	}
 	w.navigateTab(tab, location)
+}
+
+func (w *sftpWindow) parentDirectory(side int) string {
+	tab := w.visibleTabOn(side)
+	if tab == nil || !tab.ready() {
+		return ""
+	}
+	folder := tab.folder()
+	if folder == nil {
+		return ""
+	}
+	current := folder.path
+	if tab.isLocal() {
+		if !filepath.IsAbs(current) {
+			return ""
+		}
+		current = filepath.Clean(current)
+		parent := filepath.Dir(current)
+		if parent != current {
+			return parent
+		}
+		return ""
+	}
+	if path.IsAbs(current) && path.Clean(current) != "/" {
+		return path.Dir(path.Clean(current))
+	}
+	return ""
+}
+
+func (w *sftpWindow) navigateParent(side int) {
+	if !w.upDisabled(side) {
+		w.navigateTab(w.visibleTabOn(side), w.parentDirectory(side))
+	}
 }
 
 func (w *sftpWindow) navigateTab(tab *sftpPaneTab, location string) {

@@ -13,11 +13,15 @@ func (state *State) openHostSFTPWindow(host Host) {
 	if !host.isSSH() || host.bootTerminal() || host.ID == localHostID || state.terminalOnly {
 		return
 	}
+	if !state.sftpPinnedTab {
+		state.sftpPinnedTabRevealed = true
+		state.chrome.geometry.valid = false
+	}
 	w := state.ensureSFTPWorkspaceInitialized()
 	state.clearBroadcast()
 	state.setActiveSection(sectionSFTP)
 	if host.ID != 0 {
-		if existing, side := w.findOpenTabForHost(host.ID); existing != nil {
+		if existing, side := w.findOpenTabForHost(host.ID, host.linkOrigin); existing != nil {
 			w.selectPaneTab(side, existing.id)
 			if existing.pendingConnect {
 				w.connectPendingTab(existing, false)
@@ -51,6 +55,13 @@ func (tab *sftpPaneTab) dialOwned(automatic bool) {
 	state, s := w.owner, &tab.session
 	if !automatic {
 		state.cancelReconnect(s)
+	}
+	if state.connectionNeedsVaultIdentities(s.host) {
+		if automatic {
+			_ = state.tryLoadVaultIdentities()
+		} else {
+			_ = state.loadVaultIdentities()
+		}
 	}
 	if s.conn != nil {
 		s.conn.Cancel()

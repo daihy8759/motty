@@ -41,12 +41,14 @@ const (
 	EventDone                              // the run finished; Usage is the sum over all turns
 	EventError                             // Text describes the failure; the run ends
 	EventSteer                             // Text is an interjection Run has put into the conversation
+	EventSession                           // SessionID is the provider-side session assigned to the run
 )
 
 // Event is one item reported to the caller.
 type Event struct {
 	Kind            EventKind
 	Text            string
+	SessionID       string
 	Call            llm.ToolCall
 	Result          gate.Result
 	Step            int // 1-based model turn the event belongs to
@@ -115,6 +117,8 @@ type Config struct {
 	// SessionID names the conversation every request of the run belongs to,
 	// so providers that route on it keep one conversation on one cache.
 	SessionID string
+	// Title names the conversation for provider-side sessions the user can see.
+	Title string
 	// MaxToolResultBytes cuts longer tool output, keeping head and tail
 	// (default 32 KiB).
 	MaxToolResultBytes int
@@ -352,6 +356,7 @@ func Run(ctx context.Context, cfg Config, history []llm.Message, userText string
 			Temperature:     cfg.Temperature,
 			ReasoningEffort: cfg.ReasoningEffort,
 			SessionID:       cfg.SessionID,
+			Title:           cfg.Title,
 		}
 		switch {
 		case final:
@@ -586,6 +591,10 @@ func stream(ctx context.Context, p llm.Provider, req llm.Request, turn int, emit
 			case llm.EventToolCall:
 				if ev.ToolCall != nil {
 					calls = append(calls, *ev.ToolCall)
+				}
+			case llm.EventSession:
+				if ev.SessionID != "" {
+					emit(Event{Kind: EventSession, SessionID: ev.SessionID, Step: turn})
 				}
 			case llm.EventDone:
 				usage = ev.Usage

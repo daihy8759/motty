@@ -192,10 +192,10 @@ func (conn *Conn) openRelayShell(client *ssh.Client, endpoint Endpoint, nonce st
 	if err != nil {
 		return nil, fmt.Errorf("open a shell on %s: %w", endpoint.address(), err)
 	}
-	// Only an implementation known to take it is asked for a locale: a gateway
-	// with a menu of its own may end the connection on a request it lacks, and
-	// a route confined to the interactive session is not asked at all.
-	if conn.config.SendLocale || !conn.config.interactiveOnly() && standardImplementation(string(client.ServerVersion())) {
+	// A relay shell is not asked for a locale unless the user explicitly
+	// requested one: a gateway with a menu of its own may end the connection on
+	// a request it lacks.
+	if conn.config.SendLocale {
 		_ = session.Setenv("LANG", utf8Locale())
 	}
 	// The terminal is wide so that a long typed line is not wrapped by the

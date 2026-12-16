@@ -79,6 +79,12 @@ func (host Host) isWeb() bool { return host.Protocol == protocolWeb }
 // by its own switch, or because that session is a device CLI.
 func (host Host) interactiveOnly() bool { return host.InteractiveOnly || host.DeviceConsole }
 
+// probesDisabled reports whether background command probes and other auxiliary
+// command sessions must not be sent: the host is kept to its interactive
+// session, or its server refused command probes. File transports remain
+// available unless interactiveOnly is set.
+func (host Host) probesDisabled() bool { return host.interactiveOnly() || host.ProbesRefused }
+
 func (host Host) isWSL() bool { return host.Protocol == protocolWSL }
 
 func (host Host) isLocal() bool { return host.ID == localHostID || host.isWSL() }
@@ -251,7 +257,9 @@ type savedTransport struct {
 	ShareTabs    bool `json:"share_tabs,omitempty"`
 	// InteractiveOnly is set for an SSH host that must be sent only the pty and
 	// shell requests, the way a gateway that permits only an interactive login
-	// requires. A host that refused the client's probes is saved this way.
+	// requires. A host whose server ended a connection around the client's
+	// probes is saved this way; a server that merely refused exec requests is
+	// recorded in ProbesRefused instead.
 	InteractiveOnly bool `json:"interactive_only,omitempty"`
 	SendLocale      bool `json:"send_locale,omitempty"`
 	// DeviceConsole is set for an SSH host whose session is a network device's
@@ -296,20 +304,21 @@ type savedTransport struct {
 	// bars around it.
 	// The password is never here: it is asked for, and kept in the vault only if
 	// the user says so.
-	ViaSSH            bool `json:"via_ssh,omitempty"`
-	Clipboard         bool `json:"clipboard,omitempty"`
-	Console           bool `json:"console,omitempty"`
-	NoAudio           bool `json:"no_audio,omitempty"`
-	Microphone        bool `json:"microphone,omitempty"`
-	AllMonitors       bool `json:"all_monitors,omitempty"`
-	StandardSecurity  bool `json:"standard_security,omitempty"`
-	StandardFallback  bool `json:"standard_fallback,omitempty"`
-	TLSOnly           bool `json:"tls_only,omitempty"`
-	LegacyTLS         bool `json:"legacy_tls,omitempty"`
-	RawNTLM           bool `json:"raw_ntlm,omitempty"`
-	NoH264            bool `json:"no_h264,omitempty"`
-	ReconnectOnResize bool `json:"reconnect_on_resize,omitempty"`
-	Chromeless        bool `json:"chromeless,omitempty"`
+	ViaSSH            bool   `json:"via_ssh,omitempty"`
+	Clipboard         bool   `json:"clipboard,omitempty"`
+	Console           bool   `json:"console,omitempty"`
+	NoAudio           bool   `json:"no_audio,omitempty"`
+	Microphone        bool   `json:"microphone,omitempty"`
+	AllMonitors       bool   `json:"all_monitors,omitempty"`
+	SharedFolder      string `json:"shared_folder,omitempty"`
+	StandardSecurity  bool   `json:"standard_security,omitempty"`
+	StandardFallback  bool   `json:"standard_fallback,omitempty"`
+	TLSOnly           bool   `json:"tls_only,omitempty"`
+	LegacyTLS         bool   `json:"legacy_tls,omitempty"`
+	RawNTLM           bool   `json:"raw_ntlm,omitempty"`
+	NoH264            bool   `json:"no_h264,omitempty"`
+	ReconnectOnResize bool   `json:"reconnect_on_resize,omitempty"`
+	Chromeless        bool   `json:"chromeless,omitempty"`
 	// ColorDepth, DesktopEncoding and Effects are a desktop host's quality
 	// choices. They are written only when they differ from what a host that never
 	// chose has, so an older record stays byte-for-byte what it was.
@@ -368,6 +377,7 @@ func (host Host) transport() savedTransport {
 		transport.NoAudio = host.NoAudio
 		transport.Microphone = host.Microphone
 		transport.AllMonitors = host.AllMonitors
+		transport.SharedFolder = host.SharedFolder
 		transport.StandardSecurity = host.StandardSecurity
 		transport.StandardFallback = host.StandardFallback
 		transport.TLSOnly = host.TLSOnly
@@ -540,6 +550,7 @@ func (host *Host) applyTransport(transport savedTransport) bool {
 		host.NoAudio = transport.NoAudio
 		host.Microphone = transport.Microphone
 		host.AllMonitors = transport.AllMonitors
+		host.SharedFolder = transport.SharedFolder
 		host.StandardSecurity = transport.StandardSecurity
 		host.StandardFallback = transport.StandardFallback
 		host.TLSOnly = transport.TLSOnly

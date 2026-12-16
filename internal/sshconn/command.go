@@ -166,7 +166,7 @@ func (conn *Conn) captureCommand(ctx context.Context, command string, input []by
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if conn.interactiveOnlySession() {
+	if conn.commandSessionsDisabled() {
 		return ErrCommandRefused
 	}
 	if conn.ctx != nil {
@@ -392,7 +392,7 @@ func (conn *Conn) streamCommand(ctx context.Context, command string, maxLineByte
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if conn.interactiveOnlySession() {
+	if conn.commandSessionsDisabled() {
 		return ErrCommandRefused
 	}
 	operation, cancel := context.WithCancel(ctx)
@@ -529,7 +529,7 @@ func (conn *Conn) PipeCommand(ctx context.Context, command string, stdin io.Read
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if conn.interactiveOnlySession() {
+	if conn.commandSessionsDisabled() {
 		return ErrCommandRefused
 	}
 	if conn.ctx != nil {
