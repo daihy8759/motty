@@ -98,7 +98,7 @@ func (state *State) pointInContext(x, y float32) bool {
 
 // dropPanel returns the visible file panel when its current side can take files.
 func (state *State) dropPanel(x, y float32) *sftpView {
-	if state.modal != modalNone || !state.pointInContext(x, y) {
+	if state.modalBlocksPanel() || !state.pointInContext(x, y) {
 		return nil
 	}
 	session := state.contextSession()
@@ -196,6 +196,72 @@ func (state *State) FileDrop(event gfx.FileDropEvent) gfx.EventResult {
 	return result
 }
 
+// fileDropOnDetachedFilesPanel handles OS file drops inside a detached Files
+// window without consulting main-window terminal, desktop or recording rects.
+func (state *State) fileDropOnDetachedFilesPanel(event gfx.FileDropEvent) gfx.EventResult {
+	if state.appAccessBlocked() {
+		return gfx.EventResult{Handled: true}
+	}
+	if event.Phase == gfx.FileDropLeave {
+		return gfx.EventResult{Repaint: state.clearDropPanels()}
+	}
+	if event.Phase == gfx.FileDropOver {
+		if view := state.dropPanel(event.X, event.Y); view != nil {
+			row := state.dropFolderRow(view, event.Target)
+			changed := !view.dropping || view.dropRow != row
+			view.dropping, view.dropRow = true, row
+			others := state.clearDropExcept(view)
+			return gfx.EventResult{Handled: true, Repaint: changed || others}
+		}
+		return gfx.EventResult{Repaint: state.clearDropPanels()}
+	}
+	repaint := state.clearDropPanels()
+	if view := state.dropPanel(event.X, event.Y); view != nil {
+		return state.applyFileDropToPanel(view, event)
+	}
+	return gfx.EventResult{Repaint: repaint}
+}
+
+func (state *State) applyFileDropToPanel(view *sftpView, event gfx.FileDropEvent) gfx.EventResult {
+	folder := view.active()
+	targetDir := folder.path
+	if row := state.dropFolderRow(view, event.Target); row >= 0 {
+		targetDir = joinSFTPPath(view.local, folder.path, folder.rows[row].entry.Name)
+	}
+	if view.local {
+		if len(event.Paths) > 0 {
+			state.copyLocalDrop(view, event.Paths, targetDir)
+		}
+		return gfx.EventResult{Handled: len(event.Paths) > 0, Repaint: true}
+	}
+	queued := 0
+	var batch []uint64
+	var firstError string
+	for _, local := range event.Paths {
+		info, err := os.Stat(local)
+		if err != nil {
+			if firstError == "" {
+				firstError = state.formatSFTPError(err)
+			}
+			continue
+		}
+		if id := state.queueSFTPUploadTo(view, local, info.IsDir(), targetDir); id != 0 {
+			queued++
+			batch = append(batch, id)
+		} else if firstError == "" {
+			firstError = view.errorText
+		}
+	}
+	view.recordUploadBatch(batch)
+	if queued > 0 {
+		view.status = fmt.Sprintf(state.messages.Tools.DropUploadingFmt, queued, targetDir)
+	}
+	if firstError != "" {
+		view.errorText = firstError
+	}
+	return gfx.EventResult{Handled: queued > 0, Repaint: true}
+}
+
 // fileDropOnPage is FileDrop for files that are not over the assistant: the file
 // panel and the terminals.
 func (state *State) fileDropOnPage(event gfx.FileDropEvent) gfx.EventResult {
@@ -227,47 +293,13 @@ func (state *State) fileDropOnPage(event gfx.FileDropEvent) gfx.EventResult {
 		if state.clearTerminalDrop() {
 			repaint = true
 		}
-		return gfx.EventResult{Handled: state.terminalTakesPaths(event.X, event.Y) || state.recordingDropArea(event.X, event.Y), Repaint: repaint}
+		return gfx.EventResult{Handled: state.terminalTakesPaths(event.X, event.Y) ||
+			state.interactiveOnlyTerminalAt(event.X, event.Y) != nil ||
+			state.recordingDropArea(event.X, event.Y), Repaint: repaint}
 	}
 	repaint := state.clearDrop()
 	if view := state.dropPanel(event.X, event.Y); view != nil {
-		folder := view.active()
-		targetDir := folder.path
-		if row := state.dropFolderRow(view, event.Target); row >= 0 {
-			targetDir = joinSFTPPath(view.local, folder.path, folder.rows[row].entry.Name)
-		}
-		if view.local {
-			if len(event.Paths) > 0 {
-				state.copyLocalDrop(view, event.Paths, targetDir)
-			}
-			return gfx.EventResult{Handled: len(event.Paths) > 0, Repaint: true}
-		}
-		queued := 0
-		var batch []uint64
-		var firstError string
-		for _, local := range event.Paths {
-			info, err := os.Stat(local)
-			if err != nil {
-				if firstError == "" {
-					firstError = state.formatSFTPError(err)
-				}
-				continue
-			}
-			if id := state.queueSFTPUploadTo(view, local, info.IsDir(), targetDir); id != 0 {
-				queued++
-				batch = append(batch, id)
-			} else if firstError == "" {
-				firstError = view.errorText
-			}
-		}
-		view.recordUploadBatch(batch)
-		if queued > 0 {
-			view.status = fmt.Sprintf(state.messages.Tools.DropUploadingFmt, queued, targetDir)
-		}
-		if firstError != "" {
-			view.errorText = firstError
-		}
-		return gfx.EventResult{Handled: queued > 0, Repaint: true}
+		return state.applyFileDropToPanel(view, event)
 	}
 	if session, _, ok := state.desktopDropAt(event.X, event.Y); ok {
 		paths := slices.Clone(event.Paths)
@@ -279,6 +311,10 @@ func (state *State) fileDropOnPage(event gfx.FileDropEvent) gfx.EventResult {
 			return gfx.EventResult{Handled: true, Repaint: true}
 		}
 		return gfx.EventResult{Handled: state.uploadToTerminalFolder(upload, event.Paths), Repaint: true}
+	}
+	if session := state.interactiveOnlyTerminalAt(event.X, event.Y); session != nil {
+		state.fileOpenNotice(nil, session.Title, state.messages.SFTPErrInteractiveOnly, components.ToastError)
+		return gfx.EventResult{Handled: true, Repaint: true}
 	}
 	if state.terminalTakesPaths(event.X, event.Y) {
 		session, _ := state.sessionByIDPointer(state.activeSessionID)
@@ -307,25 +343,51 @@ func (state *State) paintTerminalDrop(canvas *gfx.Canvas) {
 	}
 }
 
-// paneAt is the session under a window point, with the pane it fills.
-func (state *State) paneAt(x, y float32) (*Session, gfx.Rect, bool) {
-	if state.activeSection != sectionTerminal || state.modal != modalNone || state.pointInContext(x, y) {
-		return nil, gfx.Rect{}, false
+// paneBoundsAt is the pane under a window point and where it sits, whether or
+// not its session still exists.
+func (state *State) paneBoundsAt(x, y float32) (gfx.Rect, bool) {
+	_, bounds, ok := state.paneBoundsIndexAt(x, y)
+	return bounds, ok
+}
+
+// paneBoundsIndexAt is the pane index under a window point and where it sits.
+func (state *State) paneBoundsIndexAt(x, y float32) (int, gfx.Rect, bool) {
+	if state.activeSection != sectionTerminal || state.modalBlocksPanel() || state.pointInContext(x, y) {
+		return 0, gfx.Rect{}, false
 	}
 	state.refreshWorkspaceViews()
 	frame := state.workspacePixelBounds(state.viewport)
 	for index := range state.panes {
 		bounds := pixelBounds(frame, state.panes[index].Bounds)
-		if !pointInRect(x, y, bounds) {
-			continue
+		if pointInRect(x, y, bounds) {
+			return index, bounds, true
 		}
-		session, ok := state.sessionByIDPointer(state.panes[index].SessionID)
-		if !ok {
-			return nil, gfx.Rect{}, false
-		}
-		return session, bounds, true
 	}
-	return nil, gfx.Rect{}, false
+	return 0, gfx.Rect{}, false
+}
+
+// paneAt is the session under a window point, with the pane it fills.
+func (state *State) paneAt(x, y float32) (*Session, gfx.Rect, bool) {
+	index, bounds, ok := state.paneBoundsIndexAt(x, y)
+	if !ok {
+		return nil, gfx.Rect{}, false
+	}
+	session, ok := state.sessionByIDPointer(state.panes[index].SessionID)
+	if !ok {
+		return nil, gfx.Rect{}, false
+	}
+	return session, bounds, true
+}
+
+// interactiveOnlyTerminalAt is the remote terminal under a window point whose
+// host is confined to its interactive session, so files dropped on it cannot be
+// uploaded over SFTP.
+func (state *State) interactiveOnlyTerminalAt(x, y float32) *Session {
+	session, _, ok := state.terminalPaneAt(x, y)
+	if !ok || session.isLocal() || !session.host.interactiveOnly() {
+		return nil
+	}
+	return session
 }
 
 // terminalPaneAt is the terminal under a window point, with the pane it fills.
@@ -344,7 +406,7 @@ func (state *State) terminalPaneAt(x, y float32) (*Session, gfx.Rect, bool) {
 // upload reaches, so it is left out.
 func (state *State) terminalUploadAt(x, y float32) (terminalDrop, bool) {
 	session, bounds, ok := state.terminalPaneAt(x, y)
-	if !ok || session.isLocal() || !session.canBrowseFiles() || session.conn == nil || session.phase != sshconn.PhaseConnected || session.containerCommand != "" {
+	if !ok || session.isLocal() || !session.canBrowseFiles() || session.host.interactiveOnly() || session.conn == nil || session.phase != sshconn.PhaseConnected || session.containerCommand != "" {
 		return terminalDrop{}, false
 	}
 	directory := ""
@@ -573,7 +635,7 @@ func (state *State) forgetTerminalUploads(view *sftpView) {
 // terminalTakesPaths reports whether the point is on the terminal of a live
 // shell on this computer, which can be handed paths to type.
 func (state *State) terminalTakesPaths(x, y float32) bool {
-	if state.activeSection != sectionTerminal || state.modal != modalNone || state.pointInContext(x, y) {
+	if state.activeSection != sectionTerminal || state.modalBlocksPanel() || state.pointInContext(x, y) {
 		return false
 	}
 	session, ok := state.sessionByIDPointer(state.activeSessionID)

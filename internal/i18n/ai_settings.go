@@ -272,6 +272,18 @@ type AISettingsMessages struct {
 	MCPHTTPTitle       string
 	MCPHTTPDescription string
 	MCPEnableDesc      string
+	// The page's sections, in the order a reader sets external access up.
+	MCPSecConnect      string
+	MCPSecConnectVia   string
+	MCPSecPermissions  string
+	MCPSecScope        string
+	MCPSecService      string
+	MCPSecActivity     string
+	MCPRunningFmt      string
+	MCPViaHTTPShort    string
+	MCPViaStdioShort   string
+	AgentModeAllowAll  string
+	MCPPortInvalidRow  string
 	MCPPort            string
 	MCPPortDesc        string
 	MCPPortAutomatic   string
@@ -286,6 +298,8 @@ type AISettingsMessages struct {
 	MCPOff             string
 	MCPCommand         string
 	MCPCopy            string
+	MCPCopyEntry       string
+	MCPEntryHintFmt    string
 	MCPCopied          string
 	MCPCopyFailed      string
 	MCPToken           string
@@ -354,6 +368,9 @@ type AISettingsMessages struct {
 	AgentHostsSearchHint     string
 	AgentConfig              string
 	AgentConfigDesc          string
+	AgentCommandPath         string
+	AgentCommandPathDesc     string
+	AgentCommandPathAuto     string
 	AgentActivity            string
 	AgentActivityNone        string
 	AgentActivityDesc        string

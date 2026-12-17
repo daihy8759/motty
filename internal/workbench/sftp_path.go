@@ -67,14 +67,14 @@ func (state *State) sftpPathShortcut(target gfx.ID) (gfx.EventResult, bool) {
 			ok = session != nil
 		}
 	}
-	if !ok || session.files == nil || session.ID != state.activeSessionID || state.activeSection != sectionTerminal || state.modal != modalNone {
+	if !ok || session.files == nil || session.ID != state.activeSessionID || state.activeSection != sectionTerminal || state.modalBlocksPanel() {
 		return gfx.EventResult{}, false
 	}
 	if local != hitSFTPPath && local != hitSFTPPathEdit && local != hitSFTPFilter &&
 		local.Scope() != hitSFTPBreadcrumbList && !session.files.active().onListSurface(local) {
 		return gfx.EventResult{}, false
 	}
-	context, ok := state.deck.Context(state.deck.ActiveWorkspace())
+	context, ok := state.deck.Context(state.activePanelWorkspace())
 	if !ok || !context.Open || context.Kind != layoutcore.ContextSFTP || session.files.editPath != "" || session.files.dialogOpen() || !session.files.local && session.files.busy {
 		return gfx.EventResult{}, false
 	}
@@ -86,7 +86,7 @@ func (state *State) sftpPathShortcut(target gfx.ID) (gfx.EventResult, bool) {
 }
 
 func (state *State) sftpPathKey(event gfx.KeyEvent) (gfx.EventResult, bool) {
-	if event.Target != hitSFTPPath || state.activeSection != sectionTerminal || state.modal != modalNone {
+	if event.Target != hitSFTPPath || state.activeSection != sectionTerminal || state.modalBlocksPanel() {
 		return gfx.EventResult{}, false
 	}
 	session, ok := state.sessionByIDPointer(state.activeSessionID)

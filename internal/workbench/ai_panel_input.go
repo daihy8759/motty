@@ -889,7 +889,7 @@ func (state *State) declareAIModelMenu(anchor ui.Box) {
 		// switched on or made the default, which is not this menu's to change.
 		if menu.Item(m.ModelSettings).Icon(lucideIcons[iconSettings]).Clicked() {
 			panel.modelMenu = false
-			ui.After(state.openAIModelSettings)
+			state.after(state.openAIModelSettings)
 		}
 	})
 }
@@ -899,6 +899,7 @@ func (state *State) declareAIModelMenu(anchor ui.Box) {
 // closing the assistant first.
 func (state *State) openAIModelSettings() {
 	state.openSettingsCategory(settingsAssistant)
+	state.selectSettingsTab(settingsTabAIProviders)
 }
 
 // declareAIAutoScopeMenu declares the approval chip's menu, above it: the scopes

@@ -119,7 +119,7 @@ func TestCLIProvidersRememberModels(t *testing.T) {
 	state.reloadAI()
 	providerIndex, modelIndex := aiScopeModelIndex(t, state, "codex-custom")
 	state.aiChooseModel(providerIndex, modelIndex)
-	driver := modalEventDriverSize(t, state, 1400, 900)
+	driver := modalEventDriverSize(t, state, 1400, 1200)
 	clickPaintedHit(t, driver, hitAISetProviderRow.At(2))
 	pumpSettings(t, state, "OpenCode model refresh", func() bool { return state.ai.cfg.fetch == nil })
 	if active := state.ai.settings.defaultProvider; active != "codex" {
@@ -146,7 +146,7 @@ func TestCLIProvidersRememberModels(t *testing.T) {
 		}
 	}
 	state.ai.cfg.modelFilter = aiModelFilterAll
-	driver = modalEventDriverSize(t, state, 1400, 900)
+	driver = modalEventDriverSize(t, state, 1400, 1200)
 	clickPaintedHit(t, driver, hitAISetModelUse.At(1))
 	if provider, model, err := state.aiModel(); err != nil || provider.ID != "opencode" || model != "opencode-custom" {
 		t.Fatalf("routing after explicitly selecting OpenCode = %q/%q, %v", provider.ID, model, err)
@@ -155,13 +155,13 @@ func TestCLIProvidersRememberModels(t *testing.T) {
 		t.Fatalf("the active model's use button = %+v", hit)
 	}
 	state.aiInspectProvider("codex")
-	driver = modalEventDriverSize(t, state, 1400, 900)
+	driver = modalEventDriverSize(t, state, 1400, 1200)
 	if hit, ok := hitByIDInSnapshot(driver.Snapshot(), hitAISetModelUse.At(1)); !ok || !hit.Selected || !hit.Disabled || hit.Label != state.messages.AISettings.ModelDefault {
 		t.Fatalf("Codex should mark its own selection as in use: %+v", hit)
 	}
 	for _, language := range []i18n.Language{i18n.Chinese, i18n.TraditionalChinese} {
 		state.messages = i18n.For(language)
-		driver = modalEventDriverSize(t, state, 1400, 900)
+		driver = modalEventDriverSize(t, state, 1400, 1200)
 		if hit, ok := hitByIDInSnapshot(driver.Snapshot(), hitAISetModelUse.At(1)); !ok || hit.Hint != "使用中" {
 			t.Fatalf("selected model tooltip for %v = %q, want 使用中", language, hit.Hint)
 		}

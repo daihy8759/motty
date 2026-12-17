@@ -230,7 +230,7 @@ func (s *State) declareNoteTreeRow(n *notesUI, i int) {
 			n.view.focus = gfx.ID{}
 		}
 		if field.Submitted() {
-			ui.After(func() { s.commitNoteInline() })
+			s.after(func() { s.commitNoteInline() })
 		}
 		return
 	}
@@ -426,6 +426,11 @@ func (s *State) chooseNoteTreeRow(n *notesUI, e noteTreeEntry, side bool) {
 			n.view.expanded[e.id] = !n.view.expanded[e.id]
 			s.save()
 			return
+		}
+		// Search forces matching branches open. Preserve their saved state
+		// until the user returns to the unfiltered library.
+		if info, clicked := ui.Canvas().ClickInfo(); clicked && info.DoubleClick() && n.query.String() == "" {
+			n.view.expanded[e.id] = !n.view.expanded[e.id]
 		}
 		n.folder = e.id
 		n.view.treeFolderSelection = true

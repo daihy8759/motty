@@ -158,6 +158,9 @@ type aiSettings struct {
 	mcpTransferRoot string
 	// agentMode is the independent access level of the stdio server.
 	agentMode gate.Mode
+	// agentCommand is the executable path written into the stdio client
+	// configuration; empty uses the running Motty.
+	agentCommand string
 	// defaultProvider is the preferred provider for new conversations.
 	defaultProvider string
 }
@@ -453,6 +456,7 @@ func (state *State) reloadAISettings() {
 		}
 	})
 	read(agentModeSetting, func(v string) { settings.agentMode = mcpModeFromSetting(v) })
+	read(agentCommandSetting, func(v string) { settings.agentCommand = strings.TrimSpace(v) })
 	var transferRoots []string
 	read(agentTransferRootsSetting, func(v string) { transferRoots = parseTransferRoots(v) })
 	// Export client choices live beside the settings in ai.db but not in
@@ -1115,7 +1119,7 @@ func (state *State) aiSendRequest(fresh bool, pending *aiPendingRun, answerOnly 
 				if backend.uploads == nil {
 					backend.uploads = make(map[string]aiUploadFile)
 				}
-				backend.uploads[strconv.Itoa(index+1)] = aiUploadFile{path: attachment.path, name: attachment.file.Name, size: attachment.size, modified: attachment.modified, info: attachment.info}
+				backend.uploads[strconv.Itoa(index+1)] = aiUploadFile{path: attachment.path, name: attachment.file.Name, size: attachment.size, modified: attachment.modified, info: attachment.info, picked: attachment.picked}
 			}
 		}
 		if len(backend.uploads) > 0 {
@@ -1170,7 +1174,7 @@ func (state *State) aiSendRequest(fresh bool, pending *aiPendingRun, answerOnly 
 	state.aiContextPreview(config, history, sent, images, retry)
 	go func() {
 		defer backend.closeAll()
-		messages, err := agent.Run(ctx, config, history, sent, func(event agent.Event) {
+		messages, err := state.aiRunAgent(ctx, config, history, sent, provider, run, func(event agent.Event) {
 			state.aiPost(func(s *State) { s.aiEvent(run, event) })
 		})
 		state.aiPost(func(s *State) { s.aiFinished(run, messages, err) })

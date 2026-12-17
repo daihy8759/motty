@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"testing"
 )
 
@@ -394,6 +395,26 @@ func TestIncludeDepthIsBounded(t *testing.T) {
 	}
 }
 
+func TestParseContentImportsWhatThePagePicked(t *testing.T) {
+	parsed, err := ParseContent("config", []byte(`
+Host picked
+    HostName picked.example
+    User picked-user
+    Port 2222
+Include also.conf
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(parsed.Hosts) != 1 || parsed.Hosts[0].Alias != "picked" || parsed.Hosts[0].HostName != "picked.example" ||
+		parsed.Hosts[0].User != "picked-user" || parsed.Hosts[0].Port != 2222 {
+		t.Fatalf("hosts = %+v", parsed.Hosts)
+	}
+	if !slices.Contains(warningCodes(parsed.Warnings), WarningIncludeRead) {
+		t.Fatalf("warnings = %v; the include must be reported, not read", warningCodes(parsed.Warnings))
+	}
+}
+
 func TestParseFileRootErrors(t *testing.T) {
 	if _, err := ParseFile(filepath.Join(t.TempDir(), "missing")); err == nil {
 		t.Fatal("missing selected file was accepted")
@@ -492,6 +513,60 @@ func TestHashInsideAValueIsNotAComment(t *testing.T) {
 		}
 		if len(result.Hosts) != 1 || result.Hosts[0].User != test.user || result.Hosts[0].IdentityFile != test.identityFile {
 			t.Errorf("%s read as %+v, want user %q identity file %q", test.line, result.Hosts, test.user, test.identityFile)
+		}
+	}
+}
+
+func TestParseFileProxyJumpSSHURIPercentEncodedUser(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config")
+	content := `
+Host corp
+    HostName app.internal
+    ProxyJump ssh://first.last%40corp@[2001:db8::1]:22,ssh://jane%20doe@bastion:2222
+Host dyn-host
+    HostName app.internal
+    ProxyJump ssh://first.last%40corp@bastion-%h
+Host dyn-user
+    HostName app.internal
+    ProxyJump ssh://%r@bastion
+Host plain-percent
+    HostName app.internal
+    ProxyJump first.last%40corp@bastion
+Host encoded-token
+    HostName app.internal
+    ProxyJump ssh://foo%25h@bastion
+Host encoded-cmd
+    HostName app.internal
+    ProxyJump ssh://%24%28id%29@bastion
+`
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	result, err := ParseFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantJumps := []JumpHost{
+		{Host: "2001:db8::1", User: "first.last@corp", Port: 22},
+		{Host: "bastion", User: "jane doe", Port: 2222},
+	}
+	if len(result.Hosts) != 6 {
+		t.Fatalf("got %d hosts, want 6", len(result.Hosts))
+	}
+	if !reflect.DeepEqual(result.Hosts[0].ProxyJump, wantJumps) {
+		t.Fatalf("corp ProxyJump = %+v, want %+v (warnings=%+v)", result.Hosts[0].ProxyJump, wantJumps, result.Warnings)
+	}
+	for _, host := range result.Hosts[1:] {
+		if len(host.ProxyJump) != 0 {
+			t.Errorf("%s unexpectedly parsed ProxyJump = %+v", host.Alias, host.ProxyJump)
+		}
+	}
+	if len(result.Warnings) != 5 {
+		t.Fatalf("got %d warnings %+v, want 5 dynamic-value warnings", len(result.Warnings), result.Warnings)
+	}
+	for _, w := range result.Warnings {
+		if w.Code != WarningDynamicValue {
+			t.Errorf("warning code = %q, want %q", w.Code, WarningDynamicValue)
 		}
 	}
 }

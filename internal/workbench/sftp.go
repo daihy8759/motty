@@ -577,9 +577,12 @@ func (view *sftpView) resetSharedFiles() {
 }
 
 // filesPanelShown reports whether the file panel is open in the active
-// workspace.
+// workspace (or the currently active detached Files window).
 func (state *State) filesPanelShown() bool {
-	context, _ := state.deck.Context(state.deck.ActiveWorkspace())
+	if w := state.moduleWindows.detachedOwner; w != nil && w.panel == sidePanelFiles && !w.closed {
+		return true
+	}
+	context, _ := state.deck.Context(state.activePanelWorkspace())
 	return context.Open && context.Kind == layoutcore.ContextSFTP
 }
 
@@ -599,21 +602,39 @@ func (state *State) showFilesPanel(session *Session) {
 	}
 	_ = state.deck.SetContext(workspace, context)
 	state.openSFTP(session)
-	// The files panel takes room from the same dock as the assistant and the
-	// monitor; when the three no longer fit side by side, the assistant yields.
-	state.reconcileWorkspacePanels(state.viewport, sidePanelFiles)
+	sid := state.activeSessionID
+	if session != nil {
+		sid = session.ID
+	}
+	if state.sidePanelDetachedForSession(sidePanelFiles, sid) || state.moduleDefaultDetached(moduleFilesPanel) {
+		state.detachSidePanelForSessionAt(sidePanelFiles, sid, nil)
+	} else {
+		// The files panel takes room from the same dock as the assistant and the
+		// monitor; when the three no longer fit side by side, the assistant yields.
+		state.reconcileWorkspacePanels(state.viewport, sidePanelFiles)
+	}
 	state.fitWorkspaceTerminals(workspace)
 	state.save()
 }
 
 // hideFilesPanel closes the file panel and lets an idle connection go.
 func (state *State) hideFilesPanel(session *Session) {
+	sid := state.activeSessionID
+	if session != nil {
+		sid = session.ID
+	}
+	state.closeDetachedSidePanelForSession(sidePanelFiles, sid)
 	state.releaseIdleSFTP(session)
 	state.collapseFilesPanel()
 }
 
 func (state *State) collapseFilesPanel() {
-	workspace := state.deck.ActiveWorkspace()
+	if w := state.moduleWindows.detachedOwner; w != nil && w.panel == sidePanelFiles {
+		state.closeDetachedPanelWindow(w)
+	} else {
+		state.closeDetachedSidePanel(sidePanelFiles)
+	}
+	workspace := state.activePanelWorkspace()
 	context, _ := state.deck.Context(workspace)
 	context.Open = false
 	_ = state.deck.SetContext(workspace, context)
@@ -679,7 +700,7 @@ func (view *sftpView) sidebarParentDirectory() string {
 }
 
 func (state *State) activateSFTPParentRow() bool {
-	if state.activeSection != sectionTerminal || state.modal != modalNone || state.transfers.open || !state.filesPanelShown() {
+	if state.activeSection != sectionTerminal || state.modalBlocksPanel() || (!state.moduleWindows.detachedInput && state.transfers.open) || !state.filesPanelShown() {
 		return false
 	}
 	session, ok := state.sessionByIDPointer(state.activeSessionID)
@@ -701,10 +722,17 @@ func (state *State) activateSFTPParentRow() bool {
 
 func (state *State) clickSFTP(id gfx.ID) {
 	session, ok := state.sessionByIDPointer(state.activeSessionID)
-	if !ok || state.activeSection != sectionTerminal || state.modal != modalNone {
+	if !ok || state.activeSection != sectionTerminal || state.modalBlocksPanel() {
 		return
 	}
 	if id == hitSFTPOpen {
+		if session != nil {
+			if w := state.detachedSessionPanel(sidePanelFiles, session.ID); w != nil && w.window != nil && !w.window.Closed() {
+				w.window.Show()
+				w.window.Invalidate()
+				return
+			}
+		}
 		// The toolbar button toggles a live panel shut, but an open panel with no
 		// view yet (a single-session host) still needs its explicit open.
 		if state.filesPanelShown() && session.files != nil {
@@ -823,6 +851,8 @@ func (state *State) clickSFTP(id gfx.ID) {
 		state.openSFTPDialog(view, sftpDialogCreateDirectory)
 	case id == hitSFTPOpenEntry && !view.busy:
 		state.openSelectedSFTP(view)
+	case id == hitSFTPExecute && !view.busy:
+		state.executeRemoteSFTP(session, view)
 	case id == hitSFTPGoToLink && !view.busy:
 		if entry, ok := state.selectedSFTPEntry(view); ok && sftpLinkJumpable(entry) {
 			state.navigateSFTPDirectory(view, sftpLinkDestination(view.path, entry))
@@ -1660,7 +1690,8 @@ func sameResolvedSFTPEntry(left, right sftpclient.Entry) bool {
 		left.Group == right.Group &&
 		left.LinkTarget == right.LinkTarget &&
 		left.LinkDir == right.LinkDir &&
-		left.LinkBroken == right.LinkBroken
+		left.LinkBroken == right.LinkBroken &&
+		left.LinkMode == right.LinkMode
 }
 
 // seedKnownSFTPLinks carries forward previously resolved symlink metadata onto
@@ -1673,7 +1704,7 @@ func seedKnownSFTPLinks(view *sftpView, directory string, entries []sftpclient.E
 	}
 	var known map[string]sftpclient.Entry
 	collect := func(entry sftpclient.Entry) {
-		if !entry.IsLink() || (entry.LinkTarget == "" && !entry.LinkDir && !entry.LinkBroken) {
+		if !entry.IsLink() || (entry.LinkTarget == "" && !entry.LinkDir && !entry.LinkBroken && entry.LinkMode == 0) {
 			return
 		}
 		if known == nil {
@@ -1706,7 +1737,7 @@ func seedKnownSFTPLinks(view *sftpView, directory string, entries []sftpclient.E
 	var seeded []sftpclient.Entry
 	dirChanged := false
 	for index, entry := range entries {
-		if !entry.IsLink() || entry.LinkTarget != "" || entry.LinkDir || entry.LinkBroken {
+		if !entry.IsLink() || entry.LinkTarget != "" || entry.LinkDir || entry.LinkBroken || entry.LinkMode != 0 {
 			continue
 		}
 		if prev, ok := known[entry.Name]; ok {
@@ -1717,6 +1748,7 @@ func seedKnownSFTPLinks(view *sftpView, directory string, entries []sftpclient.E
 				seeded[index].LinkTarget = prev.LinkTarget
 				seeded[index].LinkDir = prev.LinkDir
 				seeded[index].LinkBroken = prev.LinkBroken
+				seeded[index].LinkMode = prev.LinkMode
 				if prev.LinkDir {
 					dirChanged = true
 				}
@@ -1771,6 +1803,10 @@ func (state *State) sftpListingQueued(view *sftpView, queued bool) {
 func (state *State) downloadSFTP(view *sftpView) {
 	selected := selectedSFTPRows(view)
 	if len(selected) == 0 {
+		return
+	}
+	if state.options.SaveTo != nil {
+		state.downloadSFTPToPage(view, selected)
 		return
 	}
 	configuredDirectory := state.sftpDownloadDirectory
@@ -2018,11 +2054,19 @@ func numberedDownloadPath(target string, directory bool, taken map[string]bool) 
 }
 
 func (state *State) uploadSFTP(view *sftpView) {
+	if state.options.PickFiles != nil {
+		state.pickSFTPUpload(view)
+		return
+	}
 	localPaths, err := state.options.OpenFiles(app.OpenFileOptions{Title: state.messages.SFTPUploadTitle, AllowMultiple: true})
 	state.queuePickedSFTPUploads(view, localPaths, err, false)
 }
 
 func (state *State) uploadSFTPDirectory(view *sftpView) {
+	if state.options.PickDirectoryFiles != nil {
+		state.pickSFTPUploadDirectory(view)
+		return
+	}
 	localPaths, err := state.options.OpenDirectories(app.OpenDirectoryOptions{Title: state.messages.SFTPUploadDirectoryTitle})
 	state.queuePickedSFTPUploads(view, localPaths, err, true)
 }
@@ -3948,7 +3992,7 @@ func (state *State) syncSFTPListOffset(folder *sftpFolder) {
 // would take Enter as its own submission first, so this runs before it.
 func (state *State) sftpListActivateKey(event gfx.KeyEvent) (gfx.EventResult, bool) {
 	if event.Key != gfx.KeyEnter || event.Repeat || event.Modifiers != 0 ||
-		state.activeSection != sectionTerminal || state.modal != modalNone {
+		state.activeSection != sectionTerminal || state.modalBlocksPanel() {
 		return gfx.EventResult{}, false
 	}
 	session, ok := state.sessionByIDPointer(state.activeSessionID)
@@ -4018,10 +4062,14 @@ func (state *State) sftpKey(event gfx.KeyEvent) (gfx.EventResult, bool) {
 		(event.Key == gfx.KeyEnter || event.Key == gfx.KeySpace) && state.activateSFTPParentRow() {
 		return gfx.EventResult{Handled: true, Repaint: true}, true
 	}
-	if session, ok := state.sessionByIDPointer(state.activeSessionID); ok && session.files != nil && state.modal == modalNone {
+	if session, ok := state.sessionByIDPointer(state.activeSessionID); ok && session.files != nil && !state.modalBlocksPanel() {
 		view := session.files
 		if result := state.sftpRenameKey(view, event); result.Handled {
 			return result, true
+		}
+		if !event.Repeat && sftpParentChord(event) && (view.active().onListSurface(event.Target) || event.Target == hitSFTPParentRow) &&
+			!state.sftpMenu.open && view.rename == nil && view.panelRowsReady(view.active()) && state.activateSFTPParentRow() {
+			return gfx.EventResult{Handled: true, Repaint: true, Focus: hitSFTPListBackground}, true
 		}
 		if state.activeSection == sectionTerminal && !event.Release && !event.Repeat && event.Modifiers == 0 &&
 			event.Key == gfx.KeyF2 && view.active().onListSurface(event.Target) && state.beginSFTPRename(view) {
@@ -4041,7 +4089,7 @@ func (state *State) sftpKey(event gfx.KeyEvent) (gfx.EventResult, bool) {
 		return result, true
 	}
 	session, ok := state.sessionByIDPointer(state.activeSessionID)
-	if ok && session.files != nil && state.modal == modalNone && event.Target == hitSFTPEditor && session.files.editPath != "" && session.files.dialog == sftpDialogNone {
+	if ok && session.files != nil && !state.modalBlocksPanel() && event.Target == hitSFTPEditor && session.files.editPath != "" && session.files.dialog == sftpDialogNone {
 		// Up, Down, Home, End and the page keys move by the rows the editor wrapped
 		// to; the page field owns that arithmetic now.
 		view := session.files
@@ -4049,12 +4097,12 @@ func (state *State) sftpKey(event gfx.KeyEvent) (gfx.EventResult, bool) {
 			return result, true
 		}
 	}
-	if !ok || session.files == nil || state.modal != modalNone || event.Repeat {
+	if !ok || session.files == nil || state.modalBlocksPanel() || event.Repeat {
 		return gfx.EventResult{}, false
 	}
 	// The transfer center is an overlay above the file panel: while it is open
 	// the keys, Escape included, are the center's.
-	if state.transfers.open {
+	if !state.moduleWindows.detachedInput && state.transfers.open {
 		return gfx.EventResult{}, false
 	}
 	view := session.files
@@ -4159,7 +4207,7 @@ func (state *State) sftpPathPointer(event gfx.PointerEvent) (gfx.EventResult, bo
 		return gfx.EventResult{}, false
 	}
 	session, ok := state.sessionByIDPointer(state.activeSessionID)
-	if !ok || session.files == nil || state.activeSection != sectionTerminal || state.modal != modalNone || session.files.editPath != "" || session.files.dialogOpen() || !session.files.local && session.files.busy {
+	if !ok || session.files == nil || state.activeSection != sectionTerminal || state.modalBlocksPanel() || session.files.editPath != "" || session.files.dialogOpen() || !session.files.local && session.files.busy {
 		return gfx.EventResult{}, false
 	}
 	result := state.startSFTPPathEditing(session.files)
@@ -4172,7 +4220,7 @@ func (state *State) sftpPathPointer(event gfx.PointerEvent) (gfx.EventResult, bo
 // A middle click types just the pointed row's path, keeping the selection.
 func (state *State) insertSFTPRowPath(session *Session, folder *sftpFolder, row *sftpRow) bool {
 	view := session.files
-	if !state.filesPanelShown() || state.transfers.open || view.bookmark.open || view.rename != nil ||
+	if !state.filesPanelShown() || (!state.moduleWindows.detachedInput && state.transfers.open) || view.bookmark.open || view.rename != nil ||
 		!view.panelRowsReady(folder) || !sftpPathDropAllowed(view.local, session) || session.term.ended {
 		return false
 	}
@@ -4218,12 +4266,12 @@ func (state *State) sftpRowPointer(event gfx.PointerEvent) (gfx.EventResult, boo
 		return gfx.EventResult{}, false
 	}
 	session, ok := state.sessionByIDPointer(state.activeSessionID)
-	if !ok || state.activeSection != sectionTerminal || state.modal != modalNone || session.files == nil {
+	if !ok || state.activeSection != sectionTerminal || state.modalBlocksPanel() || session.files == nil {
 		return gfx.EventResult{}, false
 	}
 	view := session.files
 	if event.Target == hitSFTPParentRow {
-		if event.Button != gfx.PointerButtonPrimary || !state.filesPanelShown() || state.transfers.open ||
+		if event.Button != gfx.PointerButtonPrimary || !state.filesPanelShown() || (!state.moduleWindows.detachedInput && state.transfers.open) ||
 			view.busy && !view.local || view.dialogOpen() || view.bookmarksOpen || view.sidebarParentDirectory() == "" {
 			return gfx.EventResult{}, false
 		}

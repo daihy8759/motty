@@ -14,6 +14,7 @@ import (
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/components"
 	"github.com/vivaui/viva/document"
+	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/text"
 	"github.com/vivaui/viva/ui"
 	"github.com/vivaui/viva/ui/desktop"
@@ -38,10 +39,12 @@ type fileWindowManager struct {
 	tabStrip tabStrip
 	tabs     fileWindowTabUI
 	// page is the window's page, made on the first paint.
-	page       *ui.Page // UI thread only
-	closingAll bool     // UI thread only
-	closeQueue []string // UI thread only
-	closeDone  func()   // UI thread only
+	page          *ui.Page // UI thread only
+	closingAll    bool     // UI thread only
+	closeQueue    []string // UI thread only
+	closeDone     func()   // UI thread only
+	chipDrag      detachedChipDrag
+	pendingOrigin *gfx.Point
 }
 type fileDocumentEvent struct {
 	document                     *fileDocument
@@ -112,9 +115,13 @@ type fileDocument struct {
 	origin                  *sftpWindow
 	originTab               *sftpPaneTab
 	view                    *sftpView
-	ui                      fileDocumentUI
-	markdown                fileMarkdownState
-	comparison              fileComparison
+	// hostEncoding is the remote charset of the host this document was opened
+	// from, mapped to an encoding the file window can decode; empty is local
+	// or unknown. It seeds the first decode until the user picks one.
+	hostEncoding string
+	ui           fileDocumentUI
+	markdown     fileMarkdownState
+	comparison   fileComparison
 }
 
 func (state *State) postFileEvent(event fileDocumentEvent) {
@@ -134,7 +141,7 @@ func (state *State) postFileEvent(event fileDocumentEvent) {
 }
 
 func (state *State) openFileWindow(view *sftpView, location string, local bool) {
-	if state.options.OpenContentWindow == nil {
+	if state.options.OpenContentWindow == nil && state.terminalOnly {
 		return
 	}
 	var session *Session
@@ -181,6 +188,9 @@ func (state *State) openFileWindow(view *sftpView, location string, local bool) 
 		source = state.messages.FileWindow.Local
 	}
 	d := &fileDocument{owner: state, cacheKey: key, location: location, name: name, source: source, local: local, view: view, previewMB: state.filePreviewMB, status: state.messages.FileWindow.Loading}
+	if !local {
+		d.hostEncoding = fileEncodingForHost(session.host.Encoding)
+	}
 	d.origin = view.detached
 	d.originTab = view.paneTab
 	state.fileWindows.documents[key] = d
@@ -253,7 +263,34 @@ func decodeFileEvent(document *fileDocument, data []byte, err error) fileDocumen
 		return event
 	}
 	event.decoded, event.err = filecontent.Decode(data, "", document.previewLimitBytes())
+	if errors.Is(event.err, filecontent.ErrChooseEncoding) && document.hostEncoding != "" {
+		// The host's remote charset is a better guess than asking the user:
+		// a GBK host's files are in GBK. A decode that still fails keeps the
+		// original error, so the manual choice is offered as before.
+		if decoded, err := filecontent.Decode(data, document.hostEncoding, document.previewLimitBytes()); err == nil {
+			event.decoded, event.err = decoded, nil
+		}
+	}
 	return event
+}
+
+// fileEncodingForHost maps a host's remote charset to an encoding the file
+// window can decode. GB2312 shares GBK's codec; UTF-8 is automatic already.
+// A charset the file window cannot decode returns "", leaving its files to the
+// automatic detection and the manual choice.
+func fileEncodingForHost(name string) string {
+	if name == "" || name == "UTF-8" {
+		return ""
+	}
+	if name == "GB2312" {
+		return "GBK"
+	}
+	for _, candidate := range filecontent.Encodings {
+		if candidate == name {
+			return name
+		}
+	}
+	return ""
 }
 
 func (state *State) pumpFileWindows() {
@@ -306,7 +343,9 @@ func (state *State) pumpFileWindows() {
 		d.raw, d.revision, d.image = event.data, sftpclient.Revision(sha256.Sum256(event.data)), event.image
 		d.setText(event.decoded, event.err)
 		if !d.inMainTab && !m.hasTab(d) {
-			if err := m.present(d); err != nil {
+			if !state.moduleDefaultDetached(moduleDocuments) && !state.terminalOnly {
+				state.openDocumentInMainTab(d)
+			} else if err := m.present(d); err != nil {
 				state.fileOpenNotice(d.origin, state.messages.FileWindow.CannotOpen, err.Error(), components.ToastError)
 				m.forgetDocument(d)
 				continue

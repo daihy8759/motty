@@ -24,12 +24,14 @@ type desktopSFTPTarget struct {
 	connection    Connection
 	done          <-chan struct{}
 	hostID, title string
+	savedHostID   string // Empty for ad hoc hosts, which still reserve remote paths by hostID.
 	grant         *desktopSFTPHostGrant
 }
 
 type desktopSFTPTask struct {
 	*agentTransfer
 	owner, hostID string
+	savedHostID   string
 	period        context.Context
 	scope         *desktopSFTPScope
 }
@@ -96,8 +98,8 @@ func (hub *AIHub) setDesktopSFTPRootLocked(root agentTransferRoot) bool {
 func desktopSFTPTools() []tools.Spec {
 	const schema = `{"type":"object","properties":{"session":{"type":"string","description":"Desktop SSH session ID from list_sessions."},"local_path":{"type":"string","description":"Absolute path under the configured Motty transfer root."},"remote_path":{"type":"string","description":"Absolute path on the SSH server."},"existing":{"type":"string","enum":["fail","replace"],"default":"fail","description":"Use replace to explicitly replace an existing destination after a successful copy."}},"required":["session","local_path","remote_path"],"additionalProperties":false}`
 	return []tools.Spec{
-		{Name: tools.NameSFTPUpload, Kind: tools.Write, Schema: json.RawMessage(schema), Description: "Queue a binary-safe SFTP upload over an authorized, connected desktop SSH session. Single files only. Set existing to replace to overwrite; defaults to fail. Returns a transfer_id; use transfer_status to check completion."},
-		{Name: tools.NameSFTPDownload, Kind: tools.Write, Schema: json.RawMessage(schema), Description: "Queue a binary-safe SFTP download over an authorized, connected desktop SSH session. Single files only. Set existing to replace to overwrite; defaults to fail. Returns a transfer_id; use transfer_status to check completion."},
+		{Name: tools.NameSFTPUpload, Kind: tools.Write, Schema: json.RawMessage(schema), Description: "Queue a binary-safe SFTP upload over a connected desktop SSH session. Single files only. Set existing to replace to overwrite; defaults to fail. Returns a transfer_id; use transfer_status to check completion."},
+		{Name: tools.NameSFTPDownload, Kind: tools.Write, Schema: json.RawMessage(schema), Description: "Queue a binary-safe SFTP download over a connected desktop SSH session. Single files only. Set existing to replace to overwrite; defaults to fail. Returns a transfer_id; use transfer_status to check completion."},
 		{Name: tools.NameTransferStatus, Kind: tools.Read, Schema: json.RawMessage(`{"type":"object","properties":{"transfer_id":{"type":"string"}},"required":["transfer_id"],"additionalProperties":false}`), Description: "Check a desktop SFTP transfer from this MCP client session by its transfer_id."},
 	}
 }
@@ -117,15 +119,22 @@ func (hub *AIHub) desktopSFTPTarget(ctx context.Context, handle string) (desktop
 			return desktopSFTPTarget{}, errAppLocked
 		}
 		s, err := state.aiSession(local)
+		// A host edit can change the settings without changing the live connection's policy.
+		// A container shell sees another file system than the host the SFTP
+		// connection reaches, so only host-file shells (such as a mux attach) qualify.
 		if err != nil || s.conn == nil || s.term == nil || !aiSessionInfo(s).Ready || !s.hasServer() || s.phase != sshconn.PhaseConnected ||
-			!s.host.isSSH() || s.host.mosh() || s.host.et() || s.host.Transfer == transferSCP {
+			s.host.interactiveOnly() || s.interactiveOnly || s.deviceConsole || s.host.Transfer == transferSCP ||
+			s.containerCommand != "" && !s.commandSeesHostFiles {
 			return desktopSFTPTarget{}, errors.New("SFTP transfers require a connected desktop SSH session with SFTP enabled")
 		}
-		id := s.savedCatalogID()
-		if _, err := state.desktopMCPHost(id); err != nil {
+		savedHostID := s.savedCatalogID()
+		if _, err := state.desktopMCPHost(savedHostID); err != nil {
 			return desktopSFTPTarget{}, err
 		}
-		return desktopSFTPTarget{s.conn, s.term.shell.Done(), id, s.Title, hub.desktopSFTPHostGrant(id)}, nil
+		return desktopSFTPTarget{
+			connection: s.conn, done: s.term.shell.Done(), title: s.Title,
+			hostID: s.host.CatalogID, savedHostID: savedHostID, grant: hub.desktopSFTPHostGrant(savedHostID),
+		}, nil
 	})
 }
 
@@ -216,7 +225,7 @@ func (hub *AIHub) desktopSFTPStatus(ctx context.Context, id string) gate.Result 
 	}
 	hub.mu.Unlock()
 	if found != nil {
-		// Session/catalog consent is checked again before exposing any local paths.
+		// Check the owning window before exposing any local paths.
 		if hub.desktopSFTPStatusAllowed(ctx, found) {
 			found.mu.Lock()
 			// Report a terminal state only when the worker has settled and
@@ -245,7 +254,7 @@ func (hub *AIHub) desktopSFTPStatusAllowed(ctx context.Context, task *desktopSFT
 		if window.state.appAccessBlocked() {
 			return false, nil
 		}
-		_, err := window.state.desktopMCPHost(task.hostID)
+		_, err := window.state.desktopMCPHost(task.savedHostID)
 		return err == nil, nil
 	})
 	return err == nil && allowed && !callEnded(ctx)
@@ -297,7 +306,7 @@ func (hub *AIHub) queueDesktopSFTP(ctx context.Context, scope *desktopSFTPScope,
 	workCtx, cancel := context.WithCancel(target.grant.ctx)
 	stopPeriod := context.AfterFunc(period, cancel)
 	stopScope := context.AfterFunc(scope.ctx, cancel)
-	task := &desktopSFTPTask{agentTransfer: &agentTransfer{value: value}, owner: gate.OutputOwner(ctx), hostID: target.hostID, period: period, scope: scope}
+	task := &desktopSFTPTask{agentTransfer: &agentTransfer{value: value}, owner: gate.OutputOwner(ctx), hostID: target.hostID, savedHostID: target.savedHostID, period: period, scope: scope}
 	hub.fileTasks = append(hub.fileTasks, task)
 	go func() {
 		defer cancel()
@@ -341,7 +350,7 @@ func (hub *AIHub) auditDesktopSFTP(t desktopSFTPTarget, value gate.Transfer, too
 		return err
 	}
 	defer db.Close()
-	return db.RecordAudit(store.AuditEntry{At: time.Now(), HostID: t.hostID, HostLabel: t.title, Tool: tool,
+	return db.RecordAudit(store.AuditEntry{At: time.Now(), HostID: t.savedHostID, HostLabel: t.title, Tool: tool,
 		Summary: fmt.Sprintf("%s %s %s <-> %s [%s]", value.ID, value.Direction, value.LocalPath, value.RemotePath, value.State), Outcome: outcome})
 }
 

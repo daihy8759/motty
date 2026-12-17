@@ -103,8 +103,8 @@ func TestParseNetcattySnippets(t *testing.T) {
 		first.Group != "Ops/Web" || first.Run || !first.Lines {
 		t.Fatalf("first entry = %+v", first)
 	}
-	if first.Shortcut != "control+f1" {
-		t.Fatalf("first shortcut = %q, want control+f1", first.Shortcut)
+	if chord, ok := ParseChord(first.Shortcut); !ok || chord.Modifiers != gfx.ModifierControl || chord.Key != gfx.KeyF1 {
+		t.Fatalf("first shortcut = %q, parsed as %+v, %v; want Control+F1", first.Shortcut, chord, ok)
 	}
 	second := result.Entries[1]
 	if second.Name != "Multi line" || !second.Run || second.Lines || second.Shortcut != "f8" {
@@ -151,6 +151,20 @@ func TestParseRejectsOtherFilesAndNewerVersions(t *testing.T) {
 	empty, err := Parse([]byte(`{"format": "motty-snippets", "version": 1, "snippets": []}`))
 	if err != nil || len(empty.Entries) != 0 {
 		t.Fatalf("empty Motty file: result = %+v, err = %v", empty, err)
+	}
+}
+
+func TestParseTextReadsOneCommandPerLine(t *testing.T) {
+	data := []byte("\xef\xbb\xbfuptime\r\n\n   \ntail -f app.log\necho done\n")
+	result := ParseText(data)
+	if result.Skipped != 0 || len(result.Entries) != 3 {
+		t.Fatalf("got %d entries, %d skipped", len(result.Entries), result.Skipped)
+	}
+	for index, want := range []string{"uptime", "tail -f app.log", "echo done"} {
+		entry := result.Entries[index]
+		if entry.Command != want || !entry.Run || entry.Lines || entry.Name != "" || entry.Group != "" {
+			t.Errorf("entry %d = %+v, want command %q", index, entry, want)
+		}
 	}
 }
 

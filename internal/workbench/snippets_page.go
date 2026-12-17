@@ -1102,8 +1102,19 @@ func (state *State) setActiveSection(section uint8) {
 	if state.activeSection == sectionSnippets && section != sectionSnippets {
 		state.leaveSnippetsSection()
 	}
+	if state.activeSection == sectionSFTP && section != sectionSFTP {
+		state.leaveSFTPSection()
+	}
+	if section != sectionSettings {
+		// A sheet is part of the page it covers: leaving settings leaves it.
+		state.closeSettingsSheet()
+	}
+	if state.activeSection == sectionSettings && section != sectionSettings {
+		state.closeSettingsDemo()
+	}
 	returning := section == sectionTerminal && state.activeSection != sectionTerminal
 	state.activeSection = section
+	state.activeSectionEpoch++
 	if section == sectionKeys {
 		// Opening the page shows the keys the vault holds; a locked store asks
 		// to be unlocked now, never at start-up.
