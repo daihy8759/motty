@@ -145,6 +145,33 @@ func TestSameSavedHostNoticesEveryField(t *testing.T) {
 	}
 }
 
+func TestSameSavedHostComparesDesktopRegionByValue(t *testing.T) {
+	// Every snapshot allocates a fresh region pointer, so equal rectangles must
+	// compare equal even though their addresses differ.
+	left := savedHost{ID: "host_1", savedTransport: savedTransport{
+		DesktopRegion: &savedDesktopRegion{X: 1, Y: 2, Width: 800, Height: 600},
+	}}
+	right := cloneSavedHost(left)
+	right.DesktopRegion = &savedDesktopRegion{X: 1, Y: 2, Width: 800, Height: 600}
+	if !sameSavedHost(left, right) {
+		t.Fatal("separately allocated equal desktop regions compared as changed")
+	}
+
+	right.DesktopRegion.Width = 1024
+	if sameSavedHost(left, right) {
+		t.Fatal("a changed desktop region compared as unchanged")
+	}
+
+	withoutRegion := cloneSavedHost(left)
+	withoutRegion.DesktopRegion = nil
+	if sameSavedHost(left, withoutRegion) {
+		t.Fatal("a dropped desktop region compared as unchanged")
+	}
+	if !sameSavedHost(savedHost{ID: "host_2"}, savedHost{ID: "host_2"}) {
+		t.Fatal("two nil desktop regions compared as changed")
+	}
+}
+
 func TestReorderingHostsRepairsDuplicateOrdinals(t *testing.T) {
 	saved, base, err := joinState([]configstore.Entry{
 		hostEntryWithOrd(t, "a", "A", 10),

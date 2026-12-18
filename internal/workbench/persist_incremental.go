@@ -334,8 +334,17 @@ func sameSavedHost(left, right savedHost) bool {
 		left.ColorDepth == right.ColorDepth && left.DesktopEncoding == right.DesktopEncoding &&
 		left.DesktopWidth == right.DesktopWidth && left.DesktopHeight == right.DesktopHeight &&
 		left.DesktopScale == right.DesktopScale &&
-		left.DesktopScreen == right.DesktopScreen && left.DesktopRegion == right.DesktopRegion &&
+		left.DesktopScreen == right.DesktopScreen && sameSavedDesktopRegion(left.DesktopRegion, right.DesktopRegion) &&
 		sameSavedEffects(left.Effects, right.Effects)
+}
+
+// sameSavedDesktopRegion compares the rectangle a VNC host shows by value:
+// every snapshot allocates a fresh pointer for a non-empty region.
+func sameSavedDesktopRegion(left, right *savedDesktopRegion) bool {
+	if left == nil || right == nil {
+		return left == right
+	}
+	return *left == *right
 }
 
 func sameSavedEffects(left, right *desktop.Effects) bool {

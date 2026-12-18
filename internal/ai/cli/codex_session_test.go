@@ -450,12 +450,18 @@ func TestCodexSessionRestartsWithWarmHistoryAndKeepsModelPerTurn(t *testing.T) {
 	if starts := readLines(t, filepath.Join(spec.dir, "starts.log")); len(starts) != 2 {
 		t.Fatalf("app-server starts = %d, want 2 after system change", len(starts))
 	}
+	threads := readLines(t, filepath.Join(spec.dir, "thread-starts.jsonl"))
+	if len(threads) != 2 || !strings.Contains(threads[1], "A different system prompt.") {
+		t.Fatalf("restarted thread did not receive the new system instructions: %v", threads)
+	}
 	turns := readLines(t, filepath.Join(spec.dir, "turn-starts.jsonl"))
 	if !strings.Contains(turns[1], "following JSON is the conversation") ||
 		!strings.Contains(turns[1], "first answer") ||
-		!strings.Contains(turns[1], "second question") ||
-		!strings.Contains(turns[1], "A different system prompt.") {
+		!strings.Contains(turns[1], "second question") {
 		t.Fatalf("restarted thread lost conversation history: %s", turns[1])
+	}
+	if strings.Contains(turns[1], "A different system prompt.") {
+		t.Fatalf("restarted thread duplicated system instructions in the turn: %s", turns[1])
 	}
 
 	req.Model = "gpt-test"
@@ -478,6 +484,44 @@ func TestCodexSessionRestartsWithWarmHistoryAndKeepsModelPerTurn(t *testing.T) {
 	}
 	if !strings.Contains(turns[2], "third question") {
 		t.Fatalf("new turn input missing prompt after model change: %s", turns[2])
+	}
+}
+
+func TestCodexFreshRequestSendsSystemOnceAndEnforcesCombinedLimit(t *testing.T) {
+	spec := fakeCodexCommand(t)
+	session := "unit-system-once"
+	defer Release(session)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	req := codexTestRequest(session)
+	req.System = "SYSTEM-MARKER-ONLY-IN-DEVELOPER-INSTRUCTIONS"
+	req.Messages = []llm.Message{{Role: llm.RoleUser, Text: "first question"}}
+	if err := runTestCodex(t, ctx, spec, req, func(llm.Event) {}); err != nil {
+		t.Fatal(err)
+	}
+
+	threads := readLines(t, filepath.Join(spec.dir, "thread-starts.jsonl"))
+	turns := readLines(t, filepath.Join(spec.dir, "turn-starts.jsonl"))
+	if len(threads) != 1 || len(turns) != 1 {
+		t.Fatalf("thread starts = %d, turn starts = %d", len(threads), len(turns))
+	}
+	if occurrences := strings.Count(threads[0], req.System) + strings.Count(turns[0], req.System); occurrences != 1 {
+		t.Fatalf("system instructions occur %d times across the fresh request: %s %s", occurrences, threads[0], turns[0])
+	}
+	if !strings.Contains(threads[0], req.System) {
+		t.Fatalf("thread start lost system instructions: %s", threads[0])
+	}
+
+	// Each part stays below its own limit; together they exceed the size a
+	// fresh request may send.
+	limited := fakeCodexCommand(t)
+	limitedSession := "unit-system-combined-limit"
+	defer Release(limitedSession)
+	limitedReq := codexTestRequest(limitedSession)
+	limitedReq.System = strings.Repeat("s", 5<<19)
+	limitedReq.Messages = []llm.Message{{Role: llm.RoleUser, Text: strings.Repeat("x", 1<<20)}}
+	if err := runTestCodex(t, ctx, limited, limitedReq, func(llm.Event) {}); err == nil || err.Error() != "cli: input_limit" {
+		t.Fatalf("combined fresh request error = %v", err)
 	}
 }
 
@@ -884,14 +928,17 @@ func TestCodexFreshPromptHistoryAndLimits(t *testing.T) {
 			{Role: llm.RoleUser, Text: "latest"},
 		},
 	}
-	prompt, err := codexFreshPrompt(req)
+	prompt, err := codexFreshPrompt(req.System, req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"sys", "following JSON is the conversation", "earlier", "reply", "latest"} {
+	for _, want := range []string{"following JSON is the conversation", "earlier", "reply", "latest"} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("fresh prompt missing %q: %q", want, prompt)
 		}
+	}
+	if strings.Contains(prompt, req.System) {
+		t.Fatalf("fresh prompt duplicated system instructions: %q", prompt)
 	}
 	if strings.Contains(prompt, "stale") {
 		t.Fatalf("fresh prompt carried image data: %q", prompt)
@@ -899,14 +946,14 @@ func TestCodexFreshPromptHistoryAndLimits(t *testing.T) {
 	oversizedHistory := llm.Request{Messages: []llm.Message{
 		{Role: llm.RoleUser, Text: strings.Repeat("x", (2<<20)+1)},
 	}}
-	if _, err := codexFreshPrompt(oversizedHistory); err == nil || err.Error() != "cli: input_limit" {
+	if _, err := codexFreshPrompt("", oversizedHistory); err == nil || err.Error() != "cli: input_limit" {
 		t.Fatalf("oversized history err = %v", err)
 	}
 	oversizedSystem := llm.Request{
 		System:   strings.Repeat("s", (3<<20)+1),
 		Messages: []llm.Message{{Role: llm.RoleUser, Text: "hi"}},
 	}
-	if _, err := codexFreshPrompt(oversizedSystem); err == nil || err.Error() != "cli: input_limit" {
+	if _, err := codexFreshPrompt(oversizedSystem.System, oversizedSystem); err == nil || err.Error() != "cli: input_limit" {
 		t.Fatalf("oversized system err = %v", err)
 	}
 }
@@ -1114,7 +1161,7 @@ func TestCodexSessionStreamsReusesAndResetsOnHistoryChange(t *testing.T) {
 	if countCodexLog(lines, "thread") != 1 {
 		t.Fatalf("log after first = %v", lines)
 	}
-	if last := lines[len(lines)-1]; !strings.HasPrefix(last, "turn:") || !strings.Contains(last, "sys") || !strings.Contains(last, "first") {
+	if last := lines[len(lines)-1]; !strings.HasPrefix(last, "turn:") || !strings.Contains(last, "first") || strings.Contains(last, "sys") {
 		t.Fatalf("first prompt = %q", last)
 	}
 
@@ -1151,7 +1198,7 @@ func TestCodexSessionStreamsReusesAndResetsOnHistoryChange(t *testing.T) {
 	if countCodexLog(lines, "thread") != 2 {
 		t.Fatalf("edited history reused the thread: %v", lines)
 	}
-	if last := lines[len(lines)-1]; !strings.Contains(last, "edited") || !strings.Contains(last, "sys") {
+	if last := lines[len(lines)-1]; !strings.Contains(last, "edited") || strings.Contains(last, "sys") {
 		t.Fatalf("fresh prompt after edit = %q", last)
 	}
 }
