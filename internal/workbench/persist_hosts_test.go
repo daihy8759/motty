@@ -113,7 +113,7 @@ func TestSameSavedHostNoticesEveryField(t *testing.T) {
 			last.SetString(last.String() + "-other")
 		case reflect.Int:
 			last.SetInt(last.Int() + 1)
-		case reflect.Uint16:
+		case reflect.Uint16, reflect.Uint32:
 			last.SetUint(last.Uint() + 1)
 		case reflect.Bool:
 			last.SetBool(!last.Bool())
