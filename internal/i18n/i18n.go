@@ -304,6 +304,9 @@ type Messages struct {
 	SettingsD3D11Memory                       string
 	SettingsD3D11MemoryDescription            string
 	SettingsCorners                           string
+	SettingsWindowButtons                     string
+	SettingsWindowButtonsDesktop              string
+	SettingsWindowButtonsTrafficLights        string
 	SettingsCornersRounded                    string
 	SettingsCornersSquare                     string
 	SettingsIconColor                         string
@@ -430,6 +433,7 @@ type Messages struct {
 	TabStripScrollbar                        string
 	TabStripScrollLeft                       string
 	TabStripScrollRight                      string
+	TabStripList                             string
 	SettingsNetworkProxy                     string
 	SettingsNetworkProxyDescription          string
 	SettingsNetworkProxySystem               string
@@ -493,6 +497,8 @@ type Messages struct {
 	SettingsDefaultSSHPortDescription        string
 	SettingsDefaultSSHUsername               string
 	SettingsDefaultSSHUsernameDescription    string
+	SettingsSSHNewHostDefaults               string
+	SettingsSSHNewHostDefaultsDescription    string
 	SettingsConnectionTimeoutDescription     string
 	SettingsConnectionKeepAlive              string
 	SettingsConnectionKeepAliveOff           string
@@ -645,6 +651,8 @@ type Messages struct {
 	ShortcutsReset                       string
 	ShortcutsTerminalPriority            string
 	ShortcutsTerminalPriorityDescription string
+	ShortcutsCtrlWCloseTab               string
+	ShortcutsCtrlWCloseTabDescription    string
 	ShortcutsDesktopCommandCtrl          string
 	ShortcutsDesktopCommandCtrlDesc      string
 	ShortcutsDesktopGroup                string

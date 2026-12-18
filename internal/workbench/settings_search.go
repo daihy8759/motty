@@ -289,8 +289,11 @@ func (state *State) eachSettingsEntry(add func(settingsEntry)) {
 		group(settingsAppearance, m.Themes.InterfaceColors, m.Themes.InterfaceColors, "")
 		row(settingsAppearance, m.Themes.InterfaceBackgroundOpacity, m.Themes.InterfaceOpacityDescription)
 	}
-	if state.appearanceMode == appearanceCustom || state.terminalTransparent() {
+	if state.appearanceMode == appearanceCustom || state.terminalTransparent() || state.options.WindowControls {
 		group(settingsAppearance, m.SettingsSecWindow, m.SettingsSecWindow, "")
+	}
+	if state.options.WindowControls {
+		rowSearch(settingsAppearance, m.SettingsWindowButtons, "", "window buttons traffic lights close minimize maximize titlebar")
 	}
 	group(settingsAppearance, settingsAppearanceTabsAnchor, m.SettingsSecTabs, "")
 	row(settingsAppearance, m.SettingsAppearance, "")
@@ -324,6 +327,9 @@ func (state *State) eachSettingsEntry(add func(settingsEntry)) {
 		rowSearch(settingsShortcuts, m.ShortcutGlobalToggle, m.ShortcutGlobalToggleDescription, "global hotkey summon toggle show hide quake 全局 热键 呼出 隐藏 唤出")
 	}
 	row(settingsShortcuts, m.ShortcutsTerminalPriority, m.ShortcutsTerminalPriorityDescription)
+	if state.closeTabCtrlW() {
+		row(settingsShortcuts, m.ShortcutsCtrlWCloseTab, m.ShortcutsCtrlWCloseTabDescription)
+	}
 	if primaryModifier == gfx.ModifierMeta {
 		rowSearch(settingsShortcuts, m.ShortcutsDesktopCommandCtrl, m.ShortcutsDesktopCommandCtrlDesc, "remote desktop rdp command cmd ctrl windows copy paste save open new redo control 远程桌面 复制 粘贴 保存 打开 新建 重做")
 	}
@@ -492,6 +498,13 @@ func (state *State) eachSettingsEntry(add func(settingsEntry)) {
 	if len(state.x11AllowedHosts) > 0 {
 		row(settingsConnection, m.X11RemoteAllowedDevices, strings.Join(state.x11AllowedHosts, ", "))
 	}
+	group(settingsConnection, m.SettingsSSHNewHostDefaults, m.SettingsSSHNewHostDefaults, m.SettingsSSHNewHostDefaultsDescription)
+	row(settingsConnection, tools.X11Forward, "")
+	row(settingsConnection, tools.AgentForward, "")
+	row(settingsConnection, tools.ShareTabs, "")
+	row(settingsConnection, m.History.HostNoRecord, "")
+	row(settingsConnection, tools.AutoRecord, "")
+	row(settingsConnection, tools.IdleKeepAliveField, "")
 
 	for _, title := range []string{m.SettingsSecSFTPPanel, m.SettingsSecDualPane, m.SettingsSecFileList, m.SettingsSecEditor, m.SettingsSecTransfer, m.SettingsSecDownload} {
 		group(settingsFiles, title, title, "")
@@ -554,6 +567,7 @@ func (state *State) eachSettingsEntry(add func(settingsEntry)) {
 	group(settingsMCP, ai.MCPSecPermissions, ai.MCPSecPermissions, "")
 	row(settingsMCP, ai.MCPMode, ai.MCPModeDesc)
 	row(settingsMCP, ai.AgentMode, ai.AgentModeDesc)
+	rowSearch(settingsMCP, ai.MCPHostTerminals, ai.MCPHostTerminalsDesc, "terminal_sudo_exec terminal_shell_open terminal_shell_send")
 	group(settingsMCP, ai.MCPSecScope, ai.MCPSecScope, "")
 	row(settingsMCP, ai.AgentHosts, ai.AgentHostsNoneDesc)
 	group(settingsMCP, ai.MCPSecService, ai.MCPSecService, "")
