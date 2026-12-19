@@ -416,7 +416,7 @@ func TestProbeUserShellQueriesAccountDatabaseAndValidatesInput(t *testing.T) {
 }
 
 func TestBashIntegrationGuardsDuplicatePromptCommandAndPS0(t *testing.T) {
-	script := bashHooks(directoryReportFunction, false)
+	script := bashHooks(directoryReportFunction(false), false)
 	if !strings.Contains(script, "*__motty_report*) ;;") {
 		t.Fatalf("bashHooks must guard against duplicate PROMPT_COMMAND wrapping")
 	}
