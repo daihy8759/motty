@@ -194,18 +194,38 @@ func TestHostsPanelBulkControlsKeepTheCatalogWhenThePageIsFiltered(t *testing.T)
 	}
 }
 
-// Collapse all folds every group a protocol filter lists, and the hosts filed
-// under no folder are a group there like any other: the single disclosure folds
-// it, so the bulk control must too, or the control never finishes its job.
-func TestBulkCollapseUnderAProtocolFilterFoldsTheUnnamedGroup(t *testing.T) {
+// Collapse all folds every named group a protocol filter lists, while the hosts
+// filed under no folder stay as top-level rows: the mixed hosts list has no
+// unnamed fold row, so no ghost group may keep collapse-all enabled afterwards.
+func TestBulkCollapseUnderAProtocolFilterKeepsUngroupedHostsVisible(t *testing.T) {
 	state := nestedHostGroupState(t)
 	state.hosts[0].Group = ""
 	state.hostDataChanged()
 	state.hostSearchType = connectionSSH
 	state.syncVisible()
 	state.Click(groupToolbarHit("collapse-all"))
-	if !state.hostSearchGroups.folded[""] {
-		t.Fatal("the hosts filed under no folder stayed open")
+	for _, group := range state.hostGroups {
+		if group.Name == "" {
+			continue
+		}
+		if state.hostSearchGroups.expanded(group) {
+			t.Fatalf("collapse all left %q open in the filtered list", group.Name)
+		}
+	}
+	if state.hostSearchGroups.folded[""] {
+		t.Fatal("collapse all folded the unnamed bucket that has no fold row")
+	}
+	visible := false
+	for _, row := range state.hostTreeRows {
+		if row.Kind == hostTreeHost && row.HostIndex == 0 && row.Depth == 0 {
+			visible = true
+		}
+	}
+	if !visible {
+		t.Fatalf("collapse all hid the ungrouped host: %+v", state.hostTreeRows)
+	}
+	if expand, collapse := state.hostGroupsExpansionActions(); !expand || collapse {
+		t.Fatalf("after folding every listed group, expand=%v collapse=%v, want expand only", expand, collapse)
 	}
 }
 

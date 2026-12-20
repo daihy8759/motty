@@ -62,6 +62,7 @@ type savedState struct {
 	TabDoubleClick             string                  `json:"tab_double_click,omitempty"`
 	TabHoverDelayMS            int                     `json:"tab_hover_delay_ms,omitempty"`
 	TabNumbers                 bool                    `json:"tab_numbers,omitempty"`
+	TabIconsHidden             bool                    `json:"tab_icons_hidden,omitempty"`
 	NumberDuplicateTabs        bool                    `json:"number_duplicate_tabs,omitempty"`
 	HiddenNav                  []string                `json:"hidden_nav,omitempty"`
 	NavOrder                   []string                `json:"nav_order,omitempty"`
@@ -739,6 +740,7 @@ func (state *State) snapshot() savedState {
 		TabDoubleClick:             state.tabDoubleClick.String(),
 		TabHoverDelayMS:            state.tabHoverDelayMS,
 		TabNumbers:                 state.tabNumbers,
+		TabIconsHidden:             state.tabIconsHidden,
 		NumberDuplicateTabs:        state.numberDuplicateTabs,
 		HiddenNav:                  state.hiddenNav.savedKeys(),
 		NavOrder:                   state.navOrderKeys(),
@@ -1426,6 +1428,7 @@ func (state *State) restoreLocal(saved savedState) {
 		state.tabHover = windowTabHover{}
 	}
 	state.setTabNumbers(saved.TabNumbers)
+	state.tabIconsHidden = saved.TabIconsHidden
 	state.hiddenNav = hiddenNavPages(saved.HiddenNav)
 	state.setNavOrder(saved.NavOrder)
 	state.setTerminalOnly(saved.TerminalOnly)
