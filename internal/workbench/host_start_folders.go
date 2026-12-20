@@ -34,7 +34,7 @@ func (state *State) startFoldersHeight() float32 {
 func (state *State) declareHostStartFolders() {
 	editor, m := &state.editor, state.messages.Tools
 	form := &editor.form
-	ui.Column().Height(state.startFoldersHeight()).Children(func() {
+	ui.Column().FillWidth().Children(func() {
 		form.body.startHeader, form.body.startIcon = state.declareHostSectionHeader(hitStartFolders, m.StartFolders, editor.startFoldersOpen)
 		if !editor.startFoldersOpen {
 			return

@@ -4218,7 +4218,7 @@ func (state *State) declareHostFormBody(title string) {
 					if editor.etTerminal() {
 						hint = state.messages.Tools.ETHint
 					}
-					ui.Paragraph(hint, 2).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(state.pal.muted).LineHeight(16)
+					ui.Paragraph(hint, 2).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(state.pal.muted).LineHeight(16).Height(hostTerminalHintHeight)
 				}
 				ui.Row().Height(rowHeight).Gap(8).Children(func() {
 					b.label = ui.Slot().Grow(1)
@@ -4262,40 +4262,36 @@ func (state *State) declareHostFormBody(title string) {
 					state.declareHostStartFolders()
 				}
 				if terminalHost {
-					b.advanced = ui.Slot().Height(state.advancedSectionHeight())
-					advanced := b.advanced
-					advanced.Children(func() {
+					// Advanced 区块随表单其余内容一起自然流式布局：由自身行决定
+					// 高度，因此稍后点击其中的某个选择项也不会让行覆盖位于其下方的
+					// 区块。
+					b.advanced = ui.Column().FillWidth().Children(func() {
 						b.advancedHeader, b.advancedHeaderIcon = state.declareHostSectionHeader(hitDialogAdvanced, state.messages.Tools.AdvancedOptions, editor.advancedOpen)
-						if editor.advancedOpen {
-							if ssh {
-								// The rows and the choice are declared as the same overlay:
-								// the choice keeps its press for after the rows laid out.
-								ui.Column().Absolute().Left(0).Right(0).Top(advancedHeaderHeight).Children(func() {
-									state.declareHostAlgoRows()
-								})
-								ui.Column().Absolute().Left(0).Right(0).Top(advancedHeaderHeight).Height(rowHeight).Children(func() {
-									b.algo = state.declareHostAlgoChoice()
-								})
-							} else {
-								ui.Column().Absolute().Left(0).Right(0).Top(advancedHeaderHeight).Children(func() {
-									if wsl {
-										state.declareWSLAdvanced(rowHeight)
-										return
-									}
-									state.declareHostEnterKey()
-									state.declareHostIdleKeepAliveRows()
-								})
-							}
+						if !editor.advancedOpen {
+							return
 						}
+						if ssh {
+							state.declareHostAlgoRows()
+							// 该选择项在它所覆盖的行之后声明，因此本帧的行仍使用点击
+							// 写入新值前捕获的布局；下一帧再展开或收起自定义算法列表。
+							form.algoBody.algo.Children(func() {
+								b.algo = state.declareHostAlgoChoice()
+							})
+							return
+						}
+						if wsl {
+							state.declareWSLAdvanced(rowHeight)
+							return
+						}
+						state.declareHostEnterKey()
+						state.declareHostIdleKeepAliveRows()
 					})
 				}
 				if !vncHost {
-					b.loginExpect = ui.Slot().Height(state.loginExpectSectionHeight())
-					b.loginExpect.Children(state.declareLoginExpectSection)
+					b.loginExpect = ui.Column().FillWidth().Children(state.declareLoginExpectSection)
 				}
 				if vncHost {
-					b.vncRows = ui.Slot().Height(state.desktopRowsHeight())
-					b.vncRows.Children(func() { state.declareHostVNCRows() })
+					b.vncRows = ui.Column().FillWidth().Children(func() { state.declareHostVNCRows() })
 				}
 				if state.hostErrorInBody() {
 					ui.TextSelectionArea(&state.dialogErrorSelection).Children(func() {

@@ -28,22 +28,33 @@ type loginExpectStepState struct {
 	err         string
 }
 
-// loginExpectSectionHeight is the room the section takes in the host form: its
-// header alone while closed, and the hint, the enable box, one row per rule and
-// the add button while open.
+// loginExpectSectionHeight 是该区块在主机表单中占用的高度：收起时只有
+// 标题行，展开时包含提示文字、启用复选框、每条规则一行以及带间距的
+// 添加按钮。
 func (state *State) loginExpectSectionHeight() float32 {
 	height := float32(advancedHeaderHeight)
 	editor := &state.editor
 	if !editor.loginExpectOpen {
 		return height
 	}
-	height += 34 // the hint, two short lines
-	height += 30 // the enable checkbox
-	height += float32(len(editor.loginExpect.Steps)) * 34
-	height += 40 // the add button
-	height += 6
+	height += loginExpectHintHeight + loginExpectHintGap
+	height += dialogCheckHeight + loginExpectEnableGapBelow
+	height += float32(len(editor.loginExpect.Steps)) * loginExpectRowHeight
+	height += loginExpectAddHeight + 2*loginExpectAddGap
 	return height
 }
+
+// 登录脚本区块展开后规则周围的间距：提示文字在标题下方占两短行，
+// 启用开关位于其下，添加按钮上下保留留白，避免紧贴最后一条规则或
+// 表单底边。
+const (
+	loginExpectHintHeight     = 30
+	loginExpectHintGap        = 8
+	loginExpectEnableGapBelow = 4
+	loginExpectRowHeight      = 34
+	loginExpectAddHeight      = 32
+	loginExpectAddGap         = 8
+)
 
 // declareLoginExpectSection lays out the collapsible Expect/Send list in the
 // host dialog. The rules themselves are edited in a dialog of their own.
@@ -51,9 +62,9 @@ func (state *State) declareLoginExpectSection() {
 	m, pal := state.messages.LoginExpect, state.pal
 	editor := &state.editor
 	open := editor.loginExpectOpen
-	column := ui.Column().Fill()
+	column := ui.Column().FillWidth()
 	column.Children(func() {
-		header := ui.Row().Height(32).FillWidth().PadSides(0, 0, 0, 2).Gap(8).Items(ui.Center).
+		header := ui.Row().Height(32).FillWidth().MarginSides(advancedHeaderGap, 0, advancedHeaderGap, 0).PadSides(0, 0, 0, 2).Gap(8).Items(ui.Center).
 			Radius(radius.control).Hover(ui.Look{}.Background(pal.surfaceSoft))
 		header.HitWith(hitDialogLoginExpectHeader, m.SectionTitle, gfx.HitOptions{Role: gfx.RoleButton, Expanded: open})
 		if header.Clicked() {
@@ -73,12 +84,15 @@ func (state *State) declareLoginExpectSection() {
 		if !open {
 			return
 		}
-		ui.Paragraph(m.SectionHint, 2).FontSize(metrics.FontSizeS).Color(pal.muted).LineHeight(15)
-		state.declareDialogCheck(hitDialogLoginExpectEnable, m.Enabled, editor.loginExpect.Enabled, 6, 0)
+		ui.Paragraph(m.SectionHint, 2).FontSize(metrics.FontSizeS).Color(pal.muted).LineHeight(15).
+			Height(loginExpectHintHeight).MarginSides(0, 0, loginExpectHintGap, 0)
+		state.declareDialogCheck(hitDialogLoginExpectEnable, m.Enabled, editor.loginExpect.Enabled, 0, loginExpectEnableGapBelow)
 		for index := range editor.loginExpect.Steps {
 			state.declareLoginExpectRow(index)
 		}
-		add := ui.Button(m.Add).Outline().HitWith(hitDialogLoginExpectAdd, m.Add, gfx.HitOptions{Role: gfx.RoleButton})
+		add := ui.Button(m.Add).Outline().Height(loginExpectAddHeight).
+			MarginSides(loginExpectAddGap, 0, loginExpectAddGap, 0).
+			HitWith(hitDialogLoginExpectAdd, m.Add, gfx.HitOptions{Role: gfx.RoleButton})
 		if add.Clicked() {
 			ui.After(func() { state.clickLoginExpect(hitDialogLoginExpectAdd) })
 		}
@@ -90,7 +104,7 @@ func (state *State) declareLoginExpectSection() {
 func (state *State) declareLoginExpectRow(index int) {
 	m, pal := state.messages.LoginExpect, state.pal
 	ui.KeyInt(index)
-	ui.Row().Height(34).Gap(6).Items(ui.Center).Children(func() {
+	ui.Row().Height(loginExpectRowHeight).Gap(6).Items(ui.Center).Children(func() {
 		ui.Text(state.loginExpectStepSummary(index)).FontSize(metrics.FontSizeS).Color(pal.text).Grow(1).LineHeight(18)
 		upID := hitDialogLoginExpectUpList.At(index)
 		up := ui.Button(m.MoveUp).Small().Ghost().Disabled(index == 0).

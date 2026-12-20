@@ -906,6 +906,9 @@ func (state *State) clickHostProtocol(id gfx.ID) bool {
 // hostFormRowHeight is the height of one labelled row of the host dialog.
 const hostFormRowHeight = 70
 
+// hostTerminalHintHeight 是协议选择下方 Mosh/ET 提示的两行 16px 高度。
+const hostTerminalHintHeight = 32
+
 // hostPortWidth is the width of the port field: the label and five digits fit,
 // and the address keeps the rest of the row.
 const hostPortWidth = 84
@@ -970,15 +973,12 @@ func (state *State) hostFormHeight() float32 {
 	if state.editor.protocol != protocolSerial && state.editor.protocol != protocolWSL && state.editor.protocol != protocolADB && state.editor.protocol != protocolWeb {
 		height += hostFormRowHeight
 	}
-	if state.editor.protocol != protocolVNC && state.editor.protocol != protocolRDP {
+	if !state.editor.protocol.isDesktop() {
 		height += state.loginExpectSectionHeight()
 	}
-	if state.editor.protocol == protocolSSH {
-		// The terminal transport choice (with its hint when mosh is chosen)
-		// sits under the protocol choice.
-		if state.editor.bootTerminal() {
-			height += 36
-		}
+	if state.editor.protocol == protocolSSH && state.editor.bootTerminal() {
+		// 终端传输方式提示位于协议选择行下方。
+		height += hostTerminalHintHeight
 	}
 	if state.editor.protocol == protocolSSH || state.editor.protocol == protocolVNC || state.editor.protocol == protocolRDP || state.editor.protocol == protocolSPICE {
 		// The jump route row sits under the proxy row: SSH hosts and remote
@@ -1006,33 +1006,33 @@ const (
 	otpFieldHeight = 58
 	// groupHeadingHeight is a rule and the small heading under it.
 	groupHeadingHeight = 40
-	// sshSwitchRowsHeight is the baseline for both groups: the first row sits 4px
-	// under its heading, the others 12px under the row above, and 16px are left at the end.
-	sshSwitchRowsHeight = groupHeadingHeight + (4 + 20) + 4*(12+20) + groupHeadingHeight + (4 + 20) + 16
+	// sshSwitchRowsHeight 是两组开关的基准高度：首行位于标题下方 4px，
+	// 其余七个固定会话开关行位于上一行下方 12px，AI-agent 开关位于其标题
+	// 下方 4px。其后的空闲保活区块自带尾部间距。
+	sshSwitchRowsHeight = groupHeadingHeight + (4 + dialogCheckHeight) + 7*(12+dialogCheckHeight) + groupHeadingHeight + (4 + dialogCheckHeight)
 )
 
-// sshSwitchRowsHeight is the room of the Advanced section's two switch groups:
-// the session switches and the AI-agent switch. The first row sits 4px under its
-// heading, the others 12px under the row above, and 16px are left at the end.
-// Automatic authentication brings one session switch more: the agent-identity
-// restriction.
+// sshSwitchRowsHeight 是 Advanced 区块两组开关所需的高度：会话开关与
+// AI-agent 开关。首行位于标题下方 4px，其余固定会话开关行位于上一行
+// 下方 12px。两个会话开关是条件显示的：Mosh 与 Eternal Terminal 不显示
+// 共享标签页，agent-identity 限制仅在自动认证时出现。
 func (state *State) sshSwitchRowsHeight() float32 {
 	height := float32(sshSwitchRowsHeight)
 	if !state.editor.bootTerminal() {
-		height += 12 + 20
+		height += 12 + dialogCheckHeight
 	}
 	if state.editor.auth == authAutomatic {
-		height += 12 + 20
+		height += 12 + dialogCheckHeight
 	}
 	return height
 }
 
-// advancedHeaderHeight is the row that opens the Advanced section of an SSH
-// host, with the gap above it.
+// advancedHeaderHeight 是一个可折叠区块标题行加上其上下各 8px 间距的总
+// 高度：起始目录、高级选项与登录脚本都保持一致节奏。
 const advancedHeaderHeight = 48
 
-// advancedHeaderGap is the space above that row, and the same space is left under
-// it: 8px each, around its 32px.
+// advancedHeaderGap 是每个区块标题行上方以及下方的间距：32px 行高上下
+// 各留 8px。
 const advancedHeaderGap = 8
 
 const loginCommandAreaHeight = 104
@@ -1095,7 +1095,8 @@ func (state *State) advancedSectionHeight() float32 {
 		return advancedHeaderHeight
 	}
 	if state.editor.protocol == protocolWSL {
-		return advancedHeaderHeight + 2*hostFormRowHeight + 64 + dialogCheckHeight + 6
+		// 两个文本字段和三个开关，每个开关上下各留 6px。
+		return advancedHeaderHeight + 2*hostFormRowHeight + 3*(dialogCheckHeight+12)
 	}
 	return advancedHeaderHeight + hostFormRowHeight + state.sshAdvancedRowsHeight() + state.idleAdvancedRowsHeight()
 }
@@ -1153,7 +1154,7 @@ func (state *State) declarePasswordTOTP() {
 // less-used settings, and the chevron it paints, in the form's page.
 func (state *State) declareHostSectionHeader(id gfx.ID, label string, open bool) (header, icon ui.Box) {
 	pal := state.pal
-	header = ui.Row().FillWidth().MarginTop(advancedHeaderGap).Height(32).PadSides(0, 0, 0, 2).Gap(8).Items(ui.Center).
+	header = ui.Row().FillWidth().MarginSides(advancedHeaderGap, 0, advancedHeaderGap, 0).Height(32).PadSides(0, 0, 0, 2).Gap(8).Items(ui.Center).
 		Radius(radius.control).Hover(ui.Look{}.Background(pal.surfaceSoft)).
 		HitWith(id, label, gfx.HitOptions{Role: gfx.RoleButton, Expanded: open})
 	header.Children(func() {
@@ -1462,7 +1463,7 @@ func (state *State) declareHostVNCRows() {
 	if routed {
 		viaLabel = m.ViaSSHRouted
 	}
-	ui.Column().Fill().Children(func() {
+	ui.Column().FillWidth().Children(func() {
 		if routed {
 			state.declareDialogCheckDisabled(hitDialogViaSSH, viaLabel, editor.viaSSH, 4, 0)
 		} else {
