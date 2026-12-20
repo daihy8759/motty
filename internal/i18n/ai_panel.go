@@ -174,6 +174,9 @@ type AIPanelMessages struct {
 	ToolDesktopAct       string
 	ToolNotesQuery       string
 	ToolNotesEdit        string
+	ToolWebSearch        string
+	ToolWebFetch         string
+	WebApprovalReason    string
 
 	StatusRunning string
 	StatusWaiting string

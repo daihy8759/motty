@@ -73,11 +73,10 @@ func aiPanelScope() gfx.Scope {
 // aiPanelPageScratch is what the panel's declaration measures before declaring
 // its body, so the body's view reads the values instead of measuring them again.
 type aiPanelPageScratch struct {
-	boxHeight, setupWidth    float32
-	composerBarHeight        float32
-	wrapComposerOptions      bool
-	showSetup                bool
-	setupLabel, setupSummary string
+	boxHeight, composerBarHeight float32
+	wrapComposerOptions          bool
+	showSetup                    bool
+	setupLabel, setupSummary     string
 }
 
 // aiRowView is the measured form of one message: its wrapped lines and the height
@@ -225,6 +224,8 @@ func aiToolDetailCut(item *aiItem, cut int) string {
 	var parsed struct {
 		Command string `json:"command"`
 		Path    string `json:"path"`
+		Query   string `json:"query"`
+		URL     string `json:"url"`
 	}
 	if json.Unmarshal([]byte(arguments), &parsed) == nil {
 		switch {
@@ -232,6 +233,10 @@ func aiToolDetailCut(item *aiItem, cut int) string {
 			return parsed.Command
 		case parsed.Path != "":
 			return parsed.Path
+		case item.call.Name == tools.NameWebSearch && parsed.Query != "":
+			return parsed.Query
+		case item.call.Name == tools.NameWebFetch && parsed.URL != "":
+			return parsed.URL
 		}
 	}
 	if cut > 0 && len(arguments) > cut {
@@ -276,6 +281,10 @@ func aiToolTitle(m i18n.AIPanelMessages, name string) string {
 		return m.ToolNotesQuery
 	case tools.NameNoteEdit:
 		return m.ToolNotesEdit
+	case tools.NameWebSearch:
+		return m.ToolWebSearch
+	case tools.NameWebFetch:
+		return m.ToolWebFetch
 	case tools.NameListSessions:
 		return m.ToolListSessions
 	case tools.NameTerminalRead:
@@ -310,6 +319,10 @@ func aiToolIcon(name string) uint8 {
 		return iconHosts
 	case tools.NameDesktopScreenshot, tools.NameDesktopAct:
 		return iconDesktop
+	case tools.NameWebSearch:
+		return iconSearch
+	case tools.NameWebFetch:
+		return iconGlobe
 	}
 	return iconFile
 }
@@ -536,7 +549,7 @@ func (state *State) aiPanelBeginPaint() {
 	panel.rect, panel.list, panel.listing = gfx.Rect{}, gfx.Rect{}, false
 	panel.approvalPopupRect = gfx.Rect{}
 	panel.scrollbar.geometry = components.MessageScrollerGeometry{}
-	panel.messageScroll, panel.historyScroll = nil, nil
+	panel.messageScroll, panel.historyScroll, panel.emptyScroll = nil, nil, nil
 	panel.approvalLay.bounds, panel.approvalLay.scroll = gfx.Rect{}, nil
 	panel.paintedRows = panel.paintedRows[:0]
 	panel.paintedHistory = panel.paintedHistory[:0]
@@ -735,7 +748,9 @@ func aiMenuWidth(text float32) float32 { return min(max(text+56, 140), 320) }
 const aiMenuContextWidth = float32(144)
 
 // paintAIPanelContent prepares the list geometry and selection before the page
-// paints its rows.
+// paints its rows, then records the bottom's field and buttons for the last
+// pass. The lists paint their own rows; their chrome is painted over them
+// (paintAIMessageChrome, paintAIHistoryChrome).
 func (state *State) paintAIPanelContent(d *ui.DrawContext) {
 	canvas, panel, ai := d.Canvas, &state.ai.panel, &state.ai
 	// Keep the list slot's rectangle even when it is the empty state, which
@@ -770,6 +785,40 @@ func (state *State) paintAIPanelChrome(d *ui.DrawContext) {
 	}
 }
 
+const (
+	aiSetupMinWidth = float32(110)
+	aiSetupPadX     = float32(12)
+	aiSetupPadY     = float32(10)
+	aiSetupGap      = float32(12)
+	aiSetupLineGap  = float32(8)
+	aiSetupMargin   = float32(8)
+)
+
+func aiSetupSummaryBasis() float32 { return 10 * aiSizes.small }
+
+// When the selected provider changes during an approval, the card and
+// question can coexist. Reserve the card's wrapped height before dividing
+// the remaining space between the question and composer. Only this case
+// needs a measurement before layout. The button itself always sizes to fit.
+func (s *aiPanelPageScratch) setupReservation(width float32) float32 {
+	canvas := ui.Canvas()
+	action := components.BeginButton(canvas, *ui.PageTheme(), gfx.ID{}, gfx.Rect{}).Small().SizeToFit(s.setupLabel)
+	room := width - 2*(aiPad+aiSetupPadX+1) // border
+	alongside := room - max(aiSetupMinWidth, action.BoundsWidth()) - aiSetupGap
+	stacked := alongside < aiSetupSummaryBasis()
+	if !stacked {
+		room = alongside
+	}
+	var scratch [8]string
+	lines := canvas.WrapLines(scratch[:0], s.setupSummary, aiSizes.small, gfx.WeightRegular, max(1, room), aiMaxLines)
+	text := float32(len(lines)) * aiSizes.smallLine
+	height := max(text, aiButtonHeight)
+	if stacked {
+		height = text + aiSetupLineGap + aiButtonHeight
+	}
+	return height + 2*(aiSetupPadY+1) + aiSetupMargin
+}
+
 // declareAIPanelBody declares the panel's chrome in the container the workbench
 // page gave it: the title row, the setup card, the divider and the message list,
 // with the bottom under them. The icon buttons and the list content are painted
@@ -789,7 +838,6 @@ func (state *State) declareAIPanelBody() {
 	}
 	if canvas := ui.Canvas(); canvas != nil {
 		s.boxHeight = state.aiPrepareBottom(canvas, width)
-		s.setupWidth = min(max(canvas.TextWidthWeight(s.setupLabel, aiSizes.small, gfx.WeightMedium)+32, 110), width*0.5)
 	}
 	if panel.composerDraw == nil {
 		panel.composerDraw = state.paintAIComposerTextarea
@@ -827,9 +875,13 @@ func (state *State) declareAIPanelBody() {
 			if detached {
 				topMargin = 8
 			}
-			ui.Row().Height(56).MarginSides(topMargin, aiPad, 8, aiPad).PadX(12).Gap(12).Items(ui.Center).Background(pal.surface).Border(1, pal.line).Radius(radius.control).Children(func() {
-				ui.Paragraph(s.setupSummary, 3).FontSize(aiSizes.small).Weight(gfx.WeightRegular).Color(pal.muted).LineHeight(aiSizes.smallLine).Grow(1)
-				ui.Button(s.setupLabel).Small().Hit(hitAISetup, s.setupLabel).Size(s.setupWidth, 30)
+			// Keep a readable measure for the summary. When both no longer fit,
+			// the action takes its own line at the trailing edge.
+			ui.Flow().MarginSides(topMargin, aiPad, aiSetupMargin, aiPad).PadX(aiSetupPadX).PadY(aiSetupPadY).
+				Gap(aiSetupGap).LineGap(aiSetupLineGap).Items(ui.Center).Justify(ui.End).
+				Background(pal.surface).Border(1, pal.line).Radius(radius.control).Children(func() {
+				ui.Wrap(s.setupSummary).FontSize(aiSizes.small).Weight(gfx.WeightRegular).Color(pal.muted).LineHeight(aiSizes.smallLine).Basis(aiSetupSummaryBasis()).Grow(1)
+				ui.Button(s.setupLabel).Small().Hit(hitAISetup, s.setupLabel).MinWidth(aiSetupMinWidth).Height(aiButtonHeight).Shrink(0)
 			})
 		}
 		if !detached || s.showSetup {
@@ -922,12 +974,16 @@ func (state *State) declareAIEmpty() ui.Box {
 			ui.Text(title).FontSize(aiSizes.small).Weight(gfx.WeightMedium).Color(pal.muted).TextCenter().Ellipsis()
 		})
 	}
-	return ui.Column().Grow(1).FillWidth().PadX(aiPad).Clip().Children(func() {
+	// A narrow panel or larger type can wrap the examples. Keep the
+	// composer in place and let the examples scroll in the space left.
+	area := ui.Scroll().Grow(1).Basis(0).FillWidth().PadX(aiPad).Scrollbars()
+	state.ai.panel.emptyScroll = area.ScrollState()
+	return area.Children(func() {
 		ui.Spacer().MinHeight(8)
 		ui.Column().Shrink(0).Children(func() {
 			ui.Icon(lucideIcons[iconBot]).Size(26, 26).Color(pal.accent).Self(ui.Center)
-			ui.Text(title).FontSize(aiSizes.title).Bold().Color(pal.text).LineHeight(aiSizes.titleLine).TextCenter().MarginSides(14, 0, 0, 0)
-			ui.Paragraph(hint, 4).FontSize(aiSizes.small).Weight(gfx.WeightRegular).Color(pal.muted).LineHeight(aiSizes.smallLine).TextCenter().MarginSides(8, 12, 0, 12)
+			ui.Wrap(title).FontSize(aiSizes.title).Bold().Color(pal.text).LineHeight(aiSizes.titleLine).TextCenter().MarginSides(14, 0, 0, 0)
+			ui.Wrap(hint).FontSize(aiSizes.small).Weight(gfx.WeightRegular).Color(pal.muted).LineHeight(aiSizes.smallLine).TextCenter().MarginSides(8, 12, 0, 12)
 			ui.Column().Gap(6).MarginSides(16, 0, 6, 0).Children(func() {
 				for index, example := range texts {
 					state.declareAIExample(index, example)
@@ -951,9 +1007,9 @@ func (state *State) declareAIExample(index int, example string) {
 			background = pal.surfaceSoft
 		}
 	}
-	ui.Row().Height(36).PadSides(0, 10, 0, 12).Gap(8).Items(ui.Center).Background(background).Radius(radius.control).
+	ui.Row().MinHeight(36).PadSides(6, 10, 6, 12).Gap(8).Items(ui.Center).Background(background).Radius(radius.control).
 		HitWith(id, example, gfx.HitOptions{Role: gfx.RoleButton}).Children(func() {
-		ui.Text(example).FontSize(aiSizes.small).Weight(gfx.WeightMedium).Color(pal.text).LineHeight(aiSizes.smallLine).Ellipsis().Grow(1)
+		ui.Wrap(example).FontSize(aiSizes.small).Weight(gfx.WeightMedium).Color(pal.text).LineHeight(aiSizes.smallLine).Grow(1)
 		ui.Icon(lucideIcons[iconChevronRight]).Size(14, 14).Color(pal.muted).Shrink(0)
 	})
 }
