@@ -85,9 +85,10 @@ type terminal struct {
 	screen *term.Terminal
 	// commandView owns only the optional presentation of shell command blocks.
 	// screen remains the source of every cell and every live-screen coordinate.
-	commandView terminalCommandView
-	shell       Shell
-	rx          []byte // scratch for draining output
+	commandView   terminalCommandView
+	gatewayBlocks bool
+	shell         Shell
+	rx            []byte // scratch for draining output
 	// shellSize is the size the shell was last told, wantCols and wantRows the
 	// grid a prompt's redraw is waiting for; see resizeShell. The pixels are
 	// computed when the size is told, so a font or display-scale change is
@@ -286,7 +287,8 @@ type terminal struct {
 	selectionMatches     []term.SearchMatch
 	// outputLog streams this terminal's output, stripped of control sequences,
 	// to a file the user picked; see terminal_output_log.go.
-	outputLog terminalOutputLog
+	outputLog      terminalOutputLog
+	autoLogStopped bool // explicit stop lasts across reconnects of this tab
 	// sync holds the screen as it looked when DECSET 2026 began. While it is
 	// set the grid paints the held screen, not the live one, so a program's
 	// full redraw appears in one frame.
@@ -1355,8 +1357,12 @@ func (t *terminal) deliverLogicalInput(input injectionInput, drain bool) bool {
 		accepted = t.writeShellInput(p)
 	}
 	if accepted {
+		if t.gatewayBlocks {
+			t.gatewayCommandInput(logical, typing && !unknown)
+		}
 		if typing && !unknown {
-			if t.inputGuard.active && t.inputGuard.known && (string(logical) == "\r" || string(logical) == "\n") {
+			if (t.inputGuard.active || t.inputGuard.trackChild) && t.inputGuard.known &&
+				(string(logical) == "\r" || string(logical) == "\n") {
 				t.noteManualShellSwitch(t.inputGuard.prefix)
 			}
 			t.prediction.rememberInputStart(t, logical)
@@ -1409,6 +1415,7 @@ func (t *terminal) sendAssistant(p []byte) bool {
 	accepted := t.writeShellInput(p)
 	t.inputSent = t.inputSent || accepted
 	if accepted {
+		t.commandView.gateway = gatewayCommand{}
 		t.noteAssistantInput(p)
 	}
 	return accepted
@@ -1438,6 +1445,7 @@ func (t *terminal) sendRawInput(p []byte) bool {
 	accepted := t.writeShellInput(p)
 	t.inputSent = t.inputSent || accepted
 	if accepted {
+		t.commandView.gateway = gatewayCommand{}
 		t.noteShellInput(p)
 	}
 	return accepted
@@ -1460,6 +1468,7 @@ func (t *terminal) sendSecret(p []byte) bool {
 		// A remote that echoes the reply puts it into future output; tell the
 		// recording so it can leave the echo out.
 		t.recording.addSecret(p)
+		t.commandView.gateway = gatewayCommand{}
 		if t.injection.subshell.pending {
 			t.injection.subshell.outputSeen = false
 		}
@@ -1757,7 +1766,7 @@ func (state *State) openShell(session *Session) {
 	// A container shell is not the host's shell: it has no folder or prompt to
 	// report, whether it runs over SSH or in a distribution.
 	config.IntegrateShell = session.containerCommand == "" && (session.isLocal() || (!state.shellIntegrationOff && !session.host.NoShellIntegration && session.host.isSSH() && !session.host.bootTerminal() && !session.host.interactiveOnly() &&
-		(session.host.LoginCommand != "" || !state.sftpFollowOff || state.sftpTerminalFollow || state.tabTitleMode == tabTitleDirectory ||
+		(state.terminalCommandBlocks || session.host.LoginCommand != "" || !state.sftpFollowOff || state.sftpTerminalFollow || state.tabTitleMode == tabTitleDirectory ||
 			!state.history.suggestOff && !session.host.NoHistory)))
 	config.IntegrationToken = t.folderToken
 	if !session.isLocal() {
@@ -1968,6 +1977,9 @@ func (state *State) shellOpened(session *Session, shell Shell, err error) {
 		t.decoder.Reset()
 	}
 	t.shell = shell
+	t.gatewayBlocks = state.gatewayCommandBlocks(session)
+	t.commandView.gateway = gatewayCommand{}
+	state.startAutoOutputLog(session)
 	if reporter, ok := shell.(interface{ Integrated() bool }); ok {
 		t.integrated = reporter.Integrated()
 	}
@@ -2308,6 +2320,9 @@ func (state *State) applyOutputPart(session *Session, data []byte, wasExec, hidd
 	t.execPromptReadyChunk = false
 	t.aiWriting = wasExec
 	state.writeTriggerOutput(session, data, hidden)
+	if t.gatewayBlocks {
+		t.gatewayCommandOutput()
+	}
 	t.aiWriting = false
 	if t.screen.Modes().AltScreen != wasAlt {
 		t.recorder.Reset()
@@ -2327,6 +2342,16 @@ func (state *State) applyOutputPart(session *Session, data []byte, wasExec, hidd
 	// token-bound OSC 133 prompt acknowledgement may settle pending input.
 	afterID, afterVer := t.screen.LiveCursorStamp()
 	t.observePromptOutput(afterID != beforeID || afterVer != beforeVer, t.execPromptReadyChunk)
+	if !hidden && t.injection.childDirectory && !t.inputGuard.trackChild && t.exec == nil &&
+		!t.login.running && t.screen.KeyboardFlags() == 0 && emptyShellPrompt(t.screen.LiveCursorRow()) {
+		// A directory-only child draws a prompt but reports no markers, so no
+		// one grants input ownership and the parent's command debt stays on
+		// the screen. Track the line here so a further manual su is visible;
+		// leave active false so nested-shell checks still see an owned child.
+		t.inputGuard.trackChild = true
+		before, _, _ := t.screen.LiveCursorRow()
+		t.inputGuard.childPrompt = strings.TrimSpace(before)
+	}
 	if wasExec {
 		t.finishConsoleExec(state)
 		t.markAIBlock(t.exec == nil)
@@ -2344,6 +2369,9 @@ func (state *State) applyOutputPart(session *Session, data []byte, wasExec, hidd
 	}
 	if t.injection.subshell.pending {
 		t.injection.subshell.lastOutput, t.injection.subshell.outputSeen = state.now(), true
+		if afterID != beforeID || afterVer != beforeVer {
+			state.observeManualSubshell(session)
+		}
 	}
 	state.goLive(session)
 }
@@ -3490,6 +3518,9 @@ func (state *State) shortcutBound(event gfx.KeyEvent) bool {
 		return false
 	}
 	action := state.workspaceShortcut(chord)
+	if action == shortcutWordWrap && state.modal == modalNone && !state.canToggleWordWrap(event.Target) {
+		return false
+	}
 	return action != shortcutNone && (state.shortcutStaysInTerminal(action) || !state.terminalTakesShortcuts(event.Target))
 }
 

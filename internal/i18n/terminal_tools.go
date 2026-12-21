@@ -286,6 +286,16 @@ type ToolsMessages struct {
 	GutterRow                  string
 	OutputSaveTimeRow          string
 	OutputSaveTimeDescription  string
+	AutoLogRow                 string
+	AutoLogNotice              string
+	AutoLogFolder              string
+	AutoLogReveal              string
+	AutoLogRetention           string
+	AutoLogLimit               string
+	AutoLogDaysFmt             string
+	AutoLogForever             string
+	AutoLogFull                string
+	AutoLogSlow                string
 	OutputLogTimeRow           string
 	OutputLogTimeDescription   string
 	OutputLogSeconds           string
@@ -1471,6 +1481,7 @@ type ToolsMessages struct {
 	BgErrTooManyPixels                string
 	BgErrFormat                       string
 	TabMoveBusy                       string
+	OTPSection                        string
 	OTPField                          string
 	OTPPlaceholder                    string
 	OTPSavedPlaceholder               string
@@ -1515,6 +1526,7 @@ type ToolsMessages struct {
 	OTPKeep                           string
 	ErrOTPInvalid                     string
 	AppendTOTP                        string
+	AppendTOTPNote                    string
 	PasswordTOTPInputHint             string
 	ErrPasswordTOTPRequired           string
 	ErrOTPNoVault                     string

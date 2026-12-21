@@ -446,6 +446,7 @@ func (state *State) aiBuild(canvas *gfx.Canvas, view *aiRowView, item *aiItem, w
 		// but the text did.
 		view.height = view.md.LayoutAppend(canvas, components.MarkdownStyle{
 			Size: aiSizes.body, LineHeight: aiSizes.bodyLine, MonoFace: state.terminalFontFace, CodeInset: 28, Highlight: highlightCode,
+			FillTables: true,
 		}, &view.doc, width)
 	case aiReasoning:
 		view.height = aiReasonHeader
@@ -731,10 +732,12 @@ func (state *State) aiMenuOpen() bool {
 	return false
 }
 
-// aiMenuShown reports whether the workbench page's last paint declared an open
-// chip menu. aiMenuOpen says one is wanted, but a menu with no models or levels
-// paints no popup; only a shown menu owns the pointer and keys over the window.
+// Only a menu shown in this window owns its pointer and keys. A chip
+// menu requested with no models or levels paints no popup.
 func (state *State) aiMenuShown() bool {
+	if state.ai.panel.selectionMenu {
+		return !state.modalBlocksPanel() && (!state.sidePanelDetached(sidePanelAssistant) || state.moduleWindows.detachedInput)
+	}
 	return state.aiMenuOpen() && state.ai.panel.menusShown
 }
 
@@ -761,6 +764,10 @@ func (state *State) paintAIPanelContent(d *ui.DrawContext) {
 	// list paints rows at all: the empty state has no Draw to do it later.
 	panel.textSelect.Clamp(len(ai.items)*int(aiTextPartCount), panel.textLength)
 	state.paintAIBottom(canvas, &panel.body)
+	if panel.focusInput {
+		canvas.RequestFocusOnce(hitAIInput)
+		panel.focusInput = false
+	}
 }
 
 // paintAIPanelOver prepares the list and selection geometry, then paints the
@@ -907,6 +914,22 @@ func (state *State) declareAIPanelBody() {
 		}
 		state.declareAIBottom(&panel.body, s.boxHeight)
 	})
+	if panel.selectionMenu && !state.modalBlocksPanel() {
+		var rows menuRows
+		rows.add(components.ContextMenuItem{ID: hitAISelectionCopy, Label: state.messages.MenuCopy, Icon: lucideIcons[iconCopy]})
+		rows.chord(state.shortcuts.chords.Chord(shortcutCopy))
+		rows.add(components.ContextMenuItem{ID: hitAISelectionAdd, Label: m.MenuAddSelection, Icon: lucideIcons[iconBot]})
+		state.declareRowsMenu(&panel.selectionMenu, panel.selectionAt, hitAISelectionDismiss, &rows, func(id gfx.ID) {
+			switch id {
+			case hitAISelectionCopy:
+				state.aiCopyTextSelection()
+			case hitAISelectionAdd:
+				if value, ok := panel.aiTextSelectionText(); ok {
+					state.addAISelection(value)
+				}
+			}
+		})
+	}
 	// The title row's controls are painted by hand into their slots; the page
 	// reads their click while it declares them, so an event-pass paint delivers
 	// it there rather than through the window's central dispatcher. The action
@@ -1572,7 +1595,8 @@ func (state *State) declareAIRow(root ui.Box, f aiRowFrame, index int, view *aiR
 		}
 		statusText, statusColor := state.aiStatusText(item.status)
 		root.Children(func() {
-			f.Column().Border(1, border).PadSides(aiToolPadY-1, aiToolPad-1, aiToolPadY-1, aiToolPad-1).Background(pal.surface).Radius(radius.control).Children(func() {
+			// The tool card uses the conversation width, not its longest line.
+			f.Column().FillWidth().Border(1, border).PadSides(aiToolPadY-1, aiToolPad-1, aiToolPadY-1, aiToolPad-1).Background(pal.surface).Radius(radius.control).Children(func() {
 				// The name and the risk at the left, the status at the right.
 				afterHeader := float32(0)
 				if view.targetLabel != "" || view.detail != "" {
@@ -1635,7 +1659,7 @@ func (state *State) declareAIRow(root ui.Box, f aiRowFrame, index int, view *aiR
 					f.Icon(lucideIcons[icon]).Size(12, 12).Color(pal.muted)
 					f.Text(label).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(pal.muted).LineHeight(16).Shrink(0).MarginSides(0, 4, 0, 0)
 					if !view.expanded && view.excerpt != "" {
-						f.Text(view.excerpt).FontSize(metrics.FontSizeS).MonoFace(state.terminalFontFace).Color(pal.faint)
+						f.Text(view.excerpt).FontSize(metrics.FontSizeS).MonoFace(state.terminalFontFace).Color(pal.faint).Ellipsis().Shrink(1)
 					}
 				})
 				if index < aiMaxRowHits {

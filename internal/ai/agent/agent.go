@@ -159,6 +159,9 @@ const (
 	defaultMaxResult   = 32 << 10
 	defaultMaxHistory  = 256 << 10
 	stuckLimit         = 3
+	// emptyAnswerRetries is how many times a turn that answered with neither
+	// prose nor a tool call is asked again before the run fails.
+	emptyAnswerRetries = 2
 	summariseNote      = "\n\nThe step limit for this task has been reached and no more tools are available. Summarise what was done, what was found, and what remains, in plain text."
 	// askNote overrides the system prompt's description of running commands:
 	// a model told it can run them, with no tool definitions in the request, emits
@@ -335,6 +338,7 @@ func Run(ctx context.Context, cfg Config, history []llm.Message, userText string
 		nextID          int
 		lastKey         string
 		streak          int
+		emptyAnswers    int
 		toolSteps       int
 	)
 	withContext := func(event Event) Event {
@@ -435,16 +439,22 @@ func Run(ctx context.Context, cfg Config, history []llm.Message, userText string
 				}
 				msgs = appendSteers(msgs, steers, emit, turn, usage, usageIncomplete, contextTokens, contextEstimate, contextParts, contextWindow)
 				safe = len(msgs)
+				emptyAnswers = 0
 				continue
 			}
-			// A turn with no prose and no calls is never a real answer: say so
-			// instead of ending on an empty bubble. The exception is an answer
-			// the provider cut off at its output limit before any prose
-			// arrived: report that as the truncation it is.
+			// A turn with no prose and no calls is never a real answer: ask
+			// again before giving up on it, as a reasoning model can end a
+			// turn empty. The exception is an answer the provider cut off at
+			// its output limit before any prose arrived: report that as the
+			// truncation it is.
 			if strings.TrimSpace(text) == "" {
 				if llm.StopsAtLimit(stop) {
 					emit(withContext(Event{Kind: EventDone, Step: turn, Usage: usage, StopReason: stop, UsageIncomplete: usageIncomplete}))
 					return newMsgs(), nil
+				}
+				if emptyAnswers < emptyAnswerRetries {
+					emptyAnswers++
+					continue
 				}
 				err := errors.New("agent: the model returned an empty answer")
 				emit(withContext(Event{Kind: EventError, Text: err.Error(), Step: turn, Usage: usage, UsageIncomplete: usageIncomplete}))
@@ -455,6 +465,9 @@ func Run(ctx context.Context, cfg Config, history []llm.Message, userText string
 			emit(withContext(Event{Kind: EventDone, Step: turn, Usage: usage, StopReason: stop, UsageIncomplete: usageIncomplete}))
 			return newMsgs(), nil
 		}
+		// Only a new user message or a tool round advances the conversation.
+		// Calls ignored during final summarization must not renew the budget.
+		emptyAnswers = 0
 		toolSteps++
 
 		for i := range calls {
