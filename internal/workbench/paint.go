@@ -805,6 +805,7 @@ func (state *State) WindowConfig(base app.Config) app.Config {
 			base.OnActivate()
 		}
 		state.windowInactive = false
+		state.activateFileClipboard()
 		state.syncTerminalFocus()
 		if w := state.activeSFTPWindow(); w != nil && state.modal == modalNone {
 			w.activate()
@@ -4715,23 +4716,30 @@ var hostSystemChoices = [...]struct {
 	{sshconn.SystemAmazonLinux, "Amazon Linux"},
 	{sshconn.SystemAnolis, "Anolis OS"},
 	{sshconn.SystemArch, "Arch Linux"},
+	{sshconn.SystemArtix, "Artix Linux"},
 	{sshconn.SystemAzureLinux, "Azure Linux"},
 	{sshconn.SystemCentOS, "CentOS"},
 	{sshconn.SystemDebian, "Debian"},
 	{sshconn.SystemDevuan, "Devuan"},
 	{sshconn.SystemDeepin, "deepin"},
 	{sshconn.SystemElementary, "elementary OS"},
+	{sshconn.SystemEndeavourOS, "EndeavourOS"},
 	{sshconn.SystemFedora, "Fedora"},
 	{sshconn.SystemFnOS, "fnOS"},
 	{sshconn.SystemFreeBSD, "FreeBSD"},
 	{sshconn.SystemGentoo, "Gentoo"},
 	{sshconn.SystemKali, "Kali Linux"},
+	{sshconn.SystemKDENeon, "KDE neon"},
+	{sshconn.SystemKubuntu, "Kubuntu"},
 	{sshconn.SystemKylin, "Kylin"},
 	{sshconn.SystemLinux, "Linux"},
 	{sshconn.SystemMint, "Linux Mint"},
 	{sshconn.SystemDarwin, "macOS"},
 	{sshconn.SystemManjaro, "Manjaro"},
+	{sshconn.SystemNetBSD, "NetBSD"},
 	{sshconn.SystemNixOS, "NixOS"},
+	{sshconn.SystemNobara, "Nobara Linux"},
+	{sshconn.SystemOpenBSD, "OpenBSD"},
 	{sshconn.SystemOpenEuler, "openEuler"},
 	{sshconn.SystemOpenMediaVault, "OpenMediaVault"},
 	{sshconn.SystemOpenSUSE, "openSUSE"},
@@ -4740,11 +4748,14 @@ var hostSystemChoices = [...]struct {
 	{sshconn.SystemPopOS, "Pop!_OS"},
 	{sshconn.SystemProxmox, "Proxmox VE"},
 	{sshconn.SystemQNAP, "QNAP QTS"},
+	{sshconn.SystemQubes, "Qubes OS"},
 	{sshconn.SystemRaspberryPi, "Raspberry Pi OS"},
 	{sshconn.SystemRedHat, "Red Hat"},
 	{sshconn.SystemRocky, "Rocky Linux"},
 	{sshconn.SystemSlackware, "Slackware"},
+	{sshconn.SystemSolus, "Solus"},
 	{sshconn.SystemSynology, "Synology DSM"},
+	{sshconn.SystemTails, "Tails"},
 	{sshconn.SystemTencentOS, "TencentOS"},
 	{sshconn.SystemTrueNAS, "TrueNAS"},
 	{sshconn.SystemUbuntu, "Ubuntu"},

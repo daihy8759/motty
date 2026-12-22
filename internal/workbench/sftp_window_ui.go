@@ -53,6 +53,7 @@ var (
 	hitSFTPWindowMenuDismiss     = tree.ID(sftpWindowHits, "menu-dismiss")
 	hitSFTPWindowMenuCopy        = tree.ID(sftpWindowHits, "menu-copy")
 	hitSFTPWindowMenuCopyName    = tree.ID(sftpWindowHits, "menu-copy-name")
+	hitSFTPWindowMenuRefresh     = tree.ID(sftpWindowHits, "menu-refresh")
 	sftpWindowContainerMenu      = tree.Sub(sftpWindowHits, tree.Name("container-menu"))
 	hitSFTPContainerCard         = tree.ID(sftpWindowContainerMenu, "card")
 	hitSFTPContainerSearch       = tree.ID(sftpWindowContainerMenu, "search")
@@ -952,6 +953,7 @@ func (w *sftpWindow) windowMenuRows() menuRows {
 	if tab == nil || tab.view == nil {
 		return menuRows{}
 	}
+	side, _ := w.sideOfTab(tab)
 	local := tab.isLocal()
 	tab.view.local = local
 	rows := w.owner.sftpMenuRows(&tab.session, tab.view)
@@ -974,6 +976,11 @@ func (w *sftpWindow) windowMenuRows() menuRows {
 			item.ID = hitSFTPWindowMenuCopy
 			continue
 		}
+		if action == hitSFTPRefresh {
+			item.ID = hitSFTPWindowMenuRefresh
+			item.Disabled = w.refreshDisabled(side)
+			continue
+		}
 		if index := sftpWindowActionIndex(action); index >= 0 {
 			item.ID = sftpWindowMenuActions.At(index)
 			if action == hitSFTPReveal || action == hitSFTPOpenFolder {
@@ -986,7 +993,9 @@ func (w *sftpWindow) windowMenuRows() menuRows {
 				if action == hitSFTPExecute && !local {
 					item.Disabled = item.Disabled || !w.owner.canExecuteRemoteSFTP(&tab.session, tab.view)
 				}
-				if action == hitSFTPSend || action == hitSFTPDownloadHere {
+				other := w.visibleTabOn(1 - side)
+				if action == hitSFTPSend || action == hitSFTPCompressedSend || action == hitSFTPDownloadHere ||
+					(action == hitSFTPCompressedDownload && other.ready() && other.isLocal()) {
 					item.Disabled = item.Disabled || !w.canTransferFrom(w.activeSide)
 				}
 			}

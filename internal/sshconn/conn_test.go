@@ -651,18 +651,17 @@ func TestEncryptedRSAIdentitySignsWithSHA2(t *testing.T) {
 func TestConnectedStatusDetectsRemoteSystemOnASeparateSession(t *testing.T) {
 	probed := make(chan string, 1)
 	server := startServer(t, func(server *testServer) {
-		server.version = ubuntuBanner
-		server.password = "pw"
 		server.version = "SSH-2.0-OpenSSH_9.6"
+		server.password = "pw"
 		server.exec = func(command string) (string, uint32) {
-			if !strings.Contains(command, "/etc/os-release") {
+			if !strings.Contains(command, "/etc/os-release") || !strings.Contains(command, "ID_LIKE") {
 				t.Fatalf("system command = %q", command)
 			}
 			select {
 			case probed <- command:
 			default:
 			}
-			return "kernel=Linux\nid=raspbian\n", 0
+			return "kernel=Linux\nID=custom\nID_LIKE=\"ubuntu debian\"\n", 0
 		}
 	})
 	// The system probe is opt-in: it opens a second session and must not be
@@ -672,8 +671,8 @@ func TestConnectedStatusDetectsRemoteSystemOnASeparateSession(t *testing.T) {
 	h.conn.TrustHostKey(false)
 	h.phase(PhasePasswordPrompt)
 	h.conn.SubmitPassword("pw")
-	status := h.until("Raspberry Pi system", func(status Status) bool {
-		return status.Phase == PhaseConnected && status.System == SystemRaspberryPi
+	status := h.until("Ubuntu system", func(status Status) bool {
+		return status.Phase == PhaseConnected && status.System == SystemUbuntu
 	})
 	if status.Method != "password" {
 		t.Fatalf("connected status = %+v", status)
@@ -738,7 +737,7 @@ func TestTheBannerGuessIsNotReportedWhileTheHostIsBeingAsked(t *testing.T) {
 		server.version = "SSH-2.0-OpenSSH_9.2p1 Debian-2+deb12u7"
 		server.exec = func(string) (string, uint32) {
 			<-release
-			return "kernel=Linux\nid=debian\nmarker=/usr/trim\n", 0
+			return "kernel=Linux\nID=debian\nmarker=/usr/trim\n", 0
 		}
 	})
 	h := dial(t, server, func(config *Config) { config.DetectSystem = true })
