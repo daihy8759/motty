@@ -154,6 +154,10 @@ type settingsUI struct {
 	// aboutCopied says the About page's build facts have been put on the
 	// clipboard in this visit, so its button says so.
 	aboutCopied bool
+	// changelog is the Updates page's version list and the notes it last laid
+	// out, kept between paints so moving the pointer redeclares them without
+	// reading the embedded files again.
+	changelog changelogState
 	// demo is the row demo that is open, if one is.
 	demo settingsDemoUI
 	// demoHover is where the mouse is for the demos' ▶s.
@@ -212,6 +216,9 @@ type settingsIndexShape struct {
 	x11Devices string
 	// mcpVia is the way in the MCP page shows, whose rows differ.
 	mcpVia mcpVia
+	// routeLoaded decides whether the routing rows are listed; routeCool and
+	// routeProbe decide the extra cooldown and probe interval rows.
+	routeLoaded, routeCool, routeProbe bool
 	// The shortcuts are found by their keys too: a key the user rebinds is
 	// found under its new keys.
 	shortcutKeys [shortcutActionCount]string
@@ -248,6 +255,13 @@ func (state *State) settingsIndexShape() settingsIndexShape {
 		x11Devices:   strings.Join(state.x11AllowedHosts, ", "),
 		mcpVia:       state.ai.cfg.mcpVia,
 	}
+	routePolicy := state.ai.routes.Policy
+	if draft := state.ai.routes.editor.draft; draft != nil {
+		routePolicy = *draft
+	}
+	shape.routeLoaded = state.ai.routes.loaded
+	shape.routeCool = routePolicy.Cool
+	shape.routeProbe = routePolicy.Probe
 	if provider, ok := state.aiSelectedProvider(); ok {
 		shape.providerID, shape.providerName, shape.provider = provider.ID, provider.Name, provider.Kind
 		total, _ := state.aiModelsOf(provider.ID)
@@ -427,6 +441,7 @@ func (state *State) eachSettingsEntry(add func(settingsEntry)) {
 	group(settingsGeneral, m.SettingsSecWorkspace, m.SettingsSecWorkspace, "")
 	row(settingsGeneral, m.SettingsWorkspaceMaxPanes, m.SettingsWorkspaceMaxPanesDescription)
 	row(settingsGeneral, m.SettingsFileRenameOnClick, m.SettingsFileRenameOnClickDescription)
+	row(settingsGeneral, m.SettingsRDPConfirmFiles, m.SettingsRDPConfirmFilesDescription)
 	if state.options.D3D11Renderer {
 		rowSearch(settingsGeneral, m.SettingsD3D11Memory, m.SettingsD3D11MemoryDescription, "graphics GPU memory")
 	}
@@ -442,7 +457,7 @@ func (state *State) eachSettingsEntry(add func(settingsEntry)) {
 		group(settingsGeneral, m.SettingsSidebar, m.HideAppNavigation, m.HideAppNavigationDescription)
 		if state.options.OpenContentWindow != nil {
 			mw := m.ModuleWindows
-			moduleAlias := "separate window pop out detach floating 独立窗口 弹出 分离 弹窗 視窗 彈出"
+			moduleAlias := "separate window pop out detach floating process container docker podman 独立窗口 弹出 分离 弹窗 进程 容器 視窗 彈出 行程"
 			rowSearch(settingsGeneral, mw.Group, mw.GroupDescription, moduleAlias)
 			for mod := detachableModule(0); mod < detachableModuleCount; mod++ {
 				group(settingsGeneral, mw.Group, state.moduleLabel(mod), state.moduleDescription(mod))
@@ -545,20 +560,31 @@ func (state *State) eachSettingsEntry(add func(settingsEntry)) {
 	row(settingsTerminal, m.SettingsTerminalFontFamily, "")
 	row(settingsTerminal, tools.FontFallbackRow, tools.FontFallbackEmpty)
 	row(settingsTerminal, m.SettingsTerminalLigatures, m.SettingsTerminalLigaturesDescription)
+	row(settingsTerminal, m.SettingsTerminalWheelZoom, m.SettingsTerminalWheelZoomDescription)
 	row(settingsTerminal, m.SettingsTerminalCommandBlocks, m.SettingsTerminalCommandBlocksDescription)
 	row(settingsTerminal, tools.IntenseRow, tools.IntenseDescription)
 	group(settingsTerminal, m.SettingsSecCursor, m.SettingsSecCursor, "")
 	row(settingsTerminal, tools.CursorShapeRow, "")
 	row(settingsTerminal, tools.CursorThicknessRow, "")
+	rowSearch(settingsTerminal, tools.CursorTrailRow, tools.CursorTrailDescription, "cursor trail smooth kitty dwell decay threshold 光标平滑 拖尾 驻留防抖 起步阈值 前沿速度 尾随速度")
+	if state.terminalCursorTrail == cursorTrailCustom {
+		row(settingsTerminal, tools.CursorTrailDwellRow, tools.CursorTrailDwellDescription)
+		row(settingsTerminal, tools.CursorTrailThresholdRow, tools.CursorTrailThresholdDescription)
+		row(settingsTerminal, tools.CursorTrailFastRow, tools.CursorTrailFastDescription)
+		row(settingsTerminal, tools.CursorTrailSlowRow, tools.CursorTrailSlowDescription)
+	}
 	row(settingsTerminal, tools.CursorRow, tools.CursorDescription)
 	row(settingsTerminal, tools.CursorProgramRow, tools.CursorProgramDescription)
 	group(settingsTerminal, m.SettingsSecLayout, m.SettingsSecLayout, "")
 	row(settingsTerminal, tools.PaddingRow, "")
 	row(settingsTerminal, tools.GutterRow, "")
+	rowSearch(settingsTerminal, tools.GutterMillis, "", "毫秒 时间戳 串口 日志 毫秒级 millisecond milliseconds timestamp time serial ms")
 	row(settingsTerminal, m.SettingsTerminalScrollback, m.SettingsTerminalScrollbackDescription)
+	row(settingsTerminal, m.ScrollbackUnlimited, m.ScrollbackUnlimitedDescription)
 	row(settingsTerminal, m.SettingsTerminalScrollbarSize, "")
 	row(settingsTerminal, tools.MenuWordWrap, tools.WordWrapDescription)
 	row(settingsTerminal, tools.TerminalBottomRows, "")
+	row(settingsTerminal, m.SettingsSixelCompatMode, m.SettingsSixelCompatModeDescription)
 	group(settingsTerminal, tools.BgGroup, tools.BgGroup, "")
 	row(settingsTerminal, tools.BgEnabled, "")
 	row(settingsTerminal, tools.BgRow, tools.BgRowNone)
@@ -575,6 +601,8 @@ func (state *State) eachSettingsEntry(add func(settingsEntry)) {
 	group(settingsTerminal, m.SettingsSecMouse, m.SettingsSecMouse, "")
 	row(settingsTerminal, tools.InputClickRow, tools.InputClickDescription)
 	row(settingsTerminal, tools.RightClickPasteRow, tools.RightClickPasteDescription)
+	row(settingsTerminal, tools.MiddleClickPasteRow, tools.MiddleClickPasteDescription)
+	row(settingsTerminal, tools.LinkDetectRow, tools.LinkDetectDescription)
 	row(settingsTerminal, tools.LinkPlainClickRow, tools.LinkPlainClickDescription)
 	row(settingsTerminal, tools.CopyOnSelectRow, "")
 	row(settingsTerminal, tools.WordSeparatorsRow, tools.WordSeparatorsDescription)
@@ -611,9 +639,11 @@ func (state *State) eachSettingsEntry(add func(settingsEntry)) {
 	}
 	group(settingsTerminal, m.SettingsSecOutputLog, m.SettingsSecOutputLog, "")
 	if !browserPlatform() {
-		rowSearch(settingsTerminal, tools.AutoLogRow, tools.AutoLogNotice, "自动保存 终端日志 输出日志 自動儲存 終端日誌 輸出日誌 auto save terminal log")
+		rowSearch(settingsTerminal, tools.AutoLogRow, tools.AutoLogNotice, "自动保存 终端日志 输出日志 串口 自动日志 轮转 分卷 自动儲存 終端日誌 輸出日誌 串列 自動日誌 輪轉 auto save terminal log serial rotation")
 		row(settingsTerminal, tools.AutoLogFolder, "")
 		row(settingsTerminal, tools.AutoLogRetention, tools.AutoLogLimit)
+		row(settingsTerminal, tools.AutoLogSegment, tools.AutoLogSegmentDescription)
+		row(settingsTerminal, tools.AutoLogKeep, tools.AutoLogKeepDescription)
 	}
 	row(settingsTerminal, tools.OutputSaveTimeRow, tools.OutputSaveTimeDescription)
 	row(settingsTerminal, tools.OutputLogTimeRow, tools.OutputLogTimeDescription)
@@ -622,6 +652,7 @@ func (state *State) eachSettingsEntry(add func(settingsEntry)) {
 	row(settingsTerminal, m.FindSettings.Background, "")
 	row(settingsTerminal, m.FindSettings.Opacity, "")
 	row(settingsTerminal, m.FindSettings.Origin, "")
+	row(settingsTerminal, m.FindSettings.WrapAround, "")
 	row(settingsTerminal, m.FindSettings.Preview, "")
 
 	tab = settingsTabTerminalAssist
@@ -752,6 +783,7 @@ func (state *State) eachSettingsEntry(add func(settingsEntry)) {
 	row(settingsFiles, tools.FilesClearCompleted, tools.FilesClearCompletedDescription)
 	row(settingsFiles, tools.FilesParallel, "")
 	row(settingsFiles, tools.FilesKeepTimes, tools.FilesKeepTimesDescription)
+	row(settingsFiles, tools.FilesCompressFolders, tools.FilesCompressFoldersDescription)
 	row(settingsFiles, tools.FilesDropRZ, tools.FilesDropRZDescription)
 	group(settingsFiles, m.SettingsSecDownload, m.SettingsSecDownload, "")
 	row(settingsFiles, tools.FilesDownloadDirectory, tools.FilesDownloadAskDescription)
@@ -774,7 +806,7 @@ func (state *State) eachSettingsEntry(add func(settingsEntry)) {
 		// page: the result says what the row is for, and opens it by a name of
 		// its own. The words of its buttons find it too.
 		actions := ai.CLIAuthLogin + " " + ai.CLIAuthRecheck
-		if provider.Kind == store.KindCodexCLI {
+		if cliHasDeviceLogin(provider.Kind) {
 			actions += " " + ai.CLIAuthDevice
 		}
 		add(settingsEntry{category: settingsAssistant, label: ai.CLIAuthTitle + " · " + provider.Name, search: provider.Name + " " + actions,
@@ -827,6 +859,28 @@ func (state *State) eachSettingsEntry(add func(settingsEntry)) {
 	row(settingsAssistant, ai.TargetLimit, ai.TargetLimitDesc)
 	group(settingsAssistant, m.SettingsSecPrivacy, m.SettingsSecPrivacy, "")
 	row(settingsAssistant, ai.Redact, ai.RedactDesc)
+	if state.ai.routes.loaded {
+		tab = settingsTabAIRoutes
+		t := state.noteText
+		routePolicy := state.ai.routes.Policy
+		if draft := state.ai.routes.editor.draft; draft != nil {
+			routePolicy = *draft
+		}
+		row(settingsAssistant, t("Failover", "故障转移"), t("Retry failed requests with a backup model.", "请求失败时，使用备用模型继续当前任务。"))
+		row(settingsAssistant, t("Source models", "生效范围"), t("Choose which current models can trigger routing.", "选择哪些当前模型可以触发路由。"))
+		group(settingsAssistant, t("Backup priority", "备用模型优先级"), t("Backup priority", "备用模型优先级"), "")
+		row(settingsAssistant, t("Advanced rules", "高级自定义规则"), t("Match HTTP status codes and error messages before using the backup list.", "优先按 HTTP 状态码或错误信息匹配转移目标。"))
+		group(settingsAssistant, t("Recovery", "故障恢复"), t("Recovery", "故障恢复"), "")
+		row(settingsAssistant, t("Cooldown", "启用故障冷却"), t("Temporarily exclude failed targets from automatic routing.", "故障模型暂时不参与自动路由。"))
+		if routePolicy.Cool {
+			row(settingsAssistant, t("Cooldown (min)", "冷却时间（分钟）"), "")
+		}
+		row(settingsAssistant, t("Check original model", "检查转移前模型是否恢复"), t("Independent probes may cost tokens. Up to five attempts with increasing delays.", "独立探测可能产生少量费用，逐次延长间隔，最多检查五次。"))
+		if routePolicy.Probe {
+			row(settingsAssistant, t("Interval (min)", "探测间隔（分钟）"), t("First check after cooldown, or after one interval without cooldown. Retry after 1×, 2×, 4× and 8× the interval.", "冷却结束后首次探测，未启用冷却时先等一个间隔。连续失败后依次等待 1、2、4、8 倍间隔，最多探测 5 次。"))
+		}
+		row(settingsAssistant, t("Automatically return when idle", "恢复后空闲时自动切回"), t("When idle, start a cancellable countdown. When off, locked or rate-limited, ask first.", "探测通过且等待输入时开始倒计时，可取消。关闭、已锁定或达到切换上限时，仅提示手动切回。"))
+	}
 	tab = settingsTabNone
 
 	group(settingsMCP, ai.MCPHTTPTitle, ai.MCPHTTPTitle, "")
@@ -848,6 +902,7 @@ func (state *State) eachSettingsEntry(add func(settingsEntry)) {
 	row(settingsMCP, ai.AgentHosts, ai.AgentHostsNoneDesc)
 	row(settingsMCP, ai.AgentTransfer, ai.AgentTransferDesc)
 	group(settingsMCP, ai.MCPSecService, ai.MCPSecService, "")
+	row(settingsMCP, ai.MCPListenHost, ai.MCPListenHostDesc)
 	row(settingsMCP, ai.MCPPort, ai.MCPPortDesc)
 	row(settingsMCP, ai.MCPEndpoint, "")
 	row(settingsMCP, ai.MCPToken, ai.MCPTokenDesc)
@@ -868,6 +923,7 @@ func (state *State) eachSettingsEntry(add func(settingsEntry)) {
 	// words and open that row.
 	group(settingsSecurity, m.SessionLogs.SettingsStorageRow, m.SessionLogs.ClearUnfavorited, m.SessionLogs.ClearUnfavoritedPrompt)
 	group(settingsSecurity, m.SessionLogs.SettingsStorageRow, m.SessionLogs.ClearAll, m.SessionLogs.ClearAllPrompt)
+	rowSearch(settingsSecurity, m.VaultSSHAgentToggle, m.VaultSSHAgentDescription, "ssh-agent vault SSH_AUTH_SOCK git lazygit sign key agent")
 	if state.secrets.vault != nil {
 		row(settingsSecurity, m.SettingsVault, m.SettingsVaultEmpty)
 	}
@@ -902,6 +958,13 @@ func (state *State) eachSettingsEntry(add func(settingsEntry)) {
 	tab = settingsTabNone
 
 	about := m.About
+	if !updatesManagedByServer() {
+		row(settingsUpdates, tools.GeneralUpdateSource, tools.GeneralUpdateSourceDescription)
+		row(settingsUpdates, tools.GeneralUpdateStartup, tools.GeneralUpdateStartupDescription)
+		row(settingsUpdates, tools.GeneralUpdate, tools.GeneralUpdateDescription)
+	}
+	group(settingsUpdates, tools.ChangelogTitle, tools.ChangelogTitle, "")
+
 	facts := aboutFacts()
 	// The copy row heads the page, above the facts it copies.
 	group(settingsAbout, about.InfoTitle, about.CopyRow, "")
@@ -909,10 +972,6 @@ func (state *State) eachSettingsEntry(add func(settingsEntry)) {
 	row(settingsAbout, about.Platform, facts.platform)
 	row(settingsAbout, about.Build, facts.buildText(about))
 	row(settingsAbout, about.Runtime, facts.runtime)
-	group(settingsAbout, about.UpdateTitle, about.UpdateTitle, "")
-	row(settingsAbout, tools.GeneralUpdateSource, tools.GeneralUpdateSourceDescription)
-	row(settingsAbout, tools.GeneralUpdateStartup, tools.GeneralUpdateStartupDescription)
-	row(settingsAbout, tools.GeneralUpdate, tools.GeneralUpdateDescription)
 	group(settingsAbout, about.CommunityTitle, about.CommunityTitle, "")
 	row(settingsAbout, about.QQ, about.QQDescription)
 	row(settingsAbout, about.WeChat, about.WeChatDescription)

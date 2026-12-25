@@ -280,14 +280,18 @@ func toTime(ns int64) time.Time { return time.Unix(0, ns) }
 
 // Provider kinds.
 const (
-	KindOpenAI      = "openai"
-	KindAnthropic   = "anthropic"
-	KindClaudeCLI   = "claude-code-cli"
-	KindCodexCLI    = "codex-cli"
-	KindOpenCodeCLI = "opencode-cli"
-	KindPiCLI       = "pi-cli"
-	KindQoderCLI    = "qoder-cli"
-	KindCursorCLI   = "cursor-cli"
+	KindOpenAI         = "openai"
+	KindAnthropic      = "anthropic"
+	KindClaudeCLI      = "claude-code-cli"
+	KindCodexCLI       = "codex-cli"
+	KindOpenCodeCLI    = "opencode-cli"
+	KindPiCLI          = "pi-cli"
+	KindQoderCLI       = "qoder-cli"
+	KindCursorCLI      = "cursor-cli"
+	KindCodeBuddyCLI   = "codebuddy-cli"
+	KindAntigravityCLI = "antigravity-cli"
+	KindKiroCLI        = "kiro-cli"
+	KindOmpCLI         = "omp-cli"
 )
 
 // Authentication styles of an Anthropic provider. The empty value means the
@@ -316,7 +320,7 @@ func ValidAPIFormat(format string) bool {
 }
 
 func IsCLIKind(kind string) bool {
-	return kind == KindClaudeCLI || kind == KindCodexCLI || kind == KindOpenCodeCLI || kind == KindPiCLI || kind == KindQoderCLI || kind == KindCursorCLI
+	return kind == KindClaudeCLI || kind == KindCodexCLI || kind == KindOpenCodeCLI || kind == KindPiCLI || kind == KindQoderCLI || kind == KindCursorCLI || kind == KindCodeBuddyCLI || kind == KindAntigravityCLI || kind == KindKiroCLI || kind == KindOmpCLI
 }
 
 func ValidProviderKind(kind string) bool {
@@ -453,6 +457,37 @@ func (s *Store) Providers() ([]Provider, error) {
 	return out, wrapDB(rows.Err())
 }
 
+// EnabledModelProvider reads the connection and both enable flags in one
+// snapshot. A selected model name alone cannot authorize a deleted model.
+func (s *Store) EnabledModelProvider(cached Provider, model string) (Provider, bool, error) {
+	var p Provider
+	var legacy bool
+	err := s.db.QueryRow(`SELECT p.id,p.name,p.kind,p.base_url,p.models_url,p.proxy_url,
+		p.has_key,p.has_proxy_password,p.auth_style,p.api_format,p.api_key<>''
+		FROM providers p JOIN models m ON m.provider_id=p.id
+		WHERE p.id=? AND m.name=? AND p.enabled=1 AND m.enabled=1`, cached.ID, model).
+		Scan(&p.ID, &p.Name, &p.Kind, &p.BaseURL, &p.ModelsURL, &p.ProxyURL,
+			&p.HasKey, &p.HasProxyPassword, &p.AuthStyle, &p.APIFormat, &legacy)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Provider{}, false, nil
+	}
+	if err != nil {
+		return Provider{}, false, wrapDB(err)
+	}
+	// Only v1 databases can have a legacy key. Migration clears it, so
+	// check its presence without reading or transmitting the secret again.
+	if legacy {
+		if !p.HasKey || cached.APIKey == "" || cached.Kind != p.Kind || cached.BaseURL != p.BaseURL ||
+			cached.ModelsURL != p.ModelsURL || cached.ProxyURL != p.ProxyURL ||
+			cached.AuthStyle != p.AuthStyle || cached.APIFormat != p.APIFormat {
+			return Provider{}, false, nil
+		}
+		p.APIKey = cached.APIKey
+	}
+	p.Enabled = true
+	return p, true, nil
+}
+
 // LegacyKeys returns the plaintext API keys that schema v1 left in the
 // database, by provider ID. Rows without one are omitted.
 func (s *Store) LegacyKeys() (map[string]string, error) {
@@ -560,6 +595,9 @@ type Model struct {
 	Manual            bool
 	Reasoning         *ReasoningConfig
 	ReasoningDisabled bool
+	// ReasoningDefaultOverride is the default level chosen for a model that
+	// uses auto-detected reasoning levels. Empty keeps the inferred default.
+	ReasoningDefaultOverride string
 }
 
 const insertCLIDefaultSQL = `INSERT OR IGNORE INTO models(provider_id,name,enabled) VALUES(?,'default',1)`
@@ -583,12 +621,13 @@ func (s *Store) SaveModelCatalog(providerID string, models []Model, refreshedAt 
 		// The reasoning declaration belongs to the user or cached configuration,
 		// keep it for every model still in the new set if not explicitly passed.
 		type oldReasoning struct {
-			cfg      *ReasoningConfig
-			disabled bool
+			cfg         *ReasoningConfig
+			autoDefault string
+			disabled    bool
 		}
 		old := map[string]oldReasoning{}
 		rows, rerr := tx.Query(`SELECT name, reasoning_enabled, reasoning_levels, reasoning_default
-			FROM models WHERE provider_id=? AND reasoning_enabled<>0`, providerID)
+			FROM models WHERE provider_id=? AND (reasoning_enabled<>0 OR reasoning_default<>'')`, providerID)
 		if rerr != nil {
 			return wrapDB(rerr)
 		}
@@ -608,6 +647,8 @@ func (s *Store) SaveModelCatalog(providerID string, models []Model, refreshedAt 
 					return err
 				}
 				old[name] = oldReasoning{cfg: cfg}
+			} else if def != "" {
+				old[name] = oldReasoning{autoDefault: def}
 			}
 		}
 		rows.Close()
@@ -625,6 +666,9 @@ func (s *Store) SaveModelCatalog(providerID string, models []Model, refreshedAt 
 			if r, ok := old[m.Name]; ok && m.Reasoning == nil && !m.ReasoningDisabled {
 				m.Reasoning = r.cfg
 				m.ReasoningDisabled = r.disabled
+				if m.Reasoning == nil && m.ReasoningDefaultOverride == "" {
+					m.ReasoningDefaultOverride = r.autoDefault
+				}
 			}
 			reasoningEnabled, levels, def := 0, "", ""
 			if m.ReasoningDisabled {
@@ -634,6 +678,8 @@ func (s *Store) SaveModelCatalog(providerID string, models []Model, refreshedAt 
 					return err
 				}
 				reasoningEnabled, levels, def = 1, strings.Join(m.Reasoning.Levels, ","), m.Reasoning.Default
+			} else {
+				def = m.ReasoningDefaultOverride
 			}
 			if _, err := tx.Exec(`INSERT OR REPLACE INTO models(provider_id,name,enabled,reasoning_enabled,reasoning_levels,reasoning_default,display_name,discovered,manual) VALUES(?,?,?,?,?,?,?,?,?)`,
 				providerID, m.Name, b2i(m.Enabled), reasoningEnabled, levels, def, m.DisplayName, b2i(m.Discovered), b2i(m.Manual)); err != nil {
@@ -685,6 +731,8 @@ func (s *Store) Models() ([]Model, error) {
 			m.Reasoning, _ = decodeReasoningConfig(levels, def)
 		} else if rEn == -1 {
 			m.ReasoningDisabled = true
+		} else {
+			m.ReasoningDefaultOverride = def
 		}
 		out = append(out, m)
 	}
@@ -718,8 +766,9 @@ func (s *Store) SetModelEnabled(providerID, name string, enabled bool) error {
 // SetModelReasoning updates reasoning configuration for one model; ErrNotFound if it does not exist.
 // disabled=true forces the model not to use reasoning.
 // disabled=false and cfg!=nil sets custom reasoning levels.
-// disabled=false and cfg==nil resets the model to auto detection.
-func (s *Store) SetModelReasoning(providerID, name string, cfg *ReasoningConfig, disabled bool) error {
+// disabled=false and cfg==nil uses auto detection, with autoDefault overriding
+// the inferred default level when non-empty.
+func (s *Store) SetModelReasoning(providerID, name string, cfg *ReasoningConfig, autoDefault string, disabled bool) error {
 	if !disabled && cfg != nil {
 		if err := cfg.validate(); err != nil {
 			return err
@@ -732,6 +781,8 @@ func (s *Store) SetModelReasoning(providerID, name string, cfg *ReasoningConfig,
 		enabled = 1
 		levels = strings.Join(cfg.Levels, ",")
 		def = cfg.Default
+	} else {
+		def = autoDefault
 	}
 	res, err := s.db.Exec(`UPDATE models SET reasoning_enabled=?, reasoning_levels=?, reasoning_default=? WHERE provider_id=? AND name=?`,
 		enabled, levels, def, providerID, name)
@@ -829,6 +880,42 @@ func (s *Store) Setting(key string) (string, bool, error) {
 		return "", false, wrapDB(err)
 	}
 	return v, true, nil
+}
+
+// ReadSettingsFrom reads the requested keys in one query.
+func ReadSettingsFrom(s *Store, keys ...string) (map[string]string, error) {
+	values := make(map[string]string, len(keys))
+	if len(keys) == 0 {
+		return values, nil
+	}
+	args := make([]any, len(keys))
+	for i, key := range keys {
+		args[i] = key
+	}
+	query := "SELECT key, value FROM settings WHERE key IN (" + strings.TrimSuffix(strings.Repeat("?,", len(keys)), ",") + ")"
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return nil, wrapDB(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key, value string
+		if err := rows.Scan(&key, &value); err != nil {
+			return nil, wrapDB(err)
+		}
+		values[key] = value
+	}
+	return values, wrapDB(rows.Err())
+}
+
+// ReadSettings reads an existing store without creating or migrating it.
+func ReadSettings(path string, keys ...string) (map[string]string, error) {
+	db, err := openReadOnly(path)
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+	return ReadSettingsFrom(db, keys...)
 }
 
 // SetSetting stores a setting value.

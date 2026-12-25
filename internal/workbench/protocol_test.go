@@ -79,11 +79,12 @@ func clickHostChoice(t testing.TB, state *State, label string) {
 	var canvas gfx.Canvas
 	state.Paint(&canvas, hostChoicePaint)
 	for _, hit := range canvas.Hits() {
-		if hit.Label == label && hit.Role == gfx.RoleRadio {
+		if hit.Label == label && (hit.Role == gfx.RoleRadio || hit.Role == gfx.RoleButton) {
 			var event gfx.Canvas
 			event.BeginEventPass(hit.ID, gfx.ClickInfo{})
 			state.Paint(&event, hostChoicePaint)
 			event.EndEventPass()
+			event.RunAfterPaint()
 			return
 		}
 	}

@@ -566,14 +566,15 @@ type Conn struct {
 	// transfers so bulk uploads do not share the interactive shell's TCP send
 	// buffer. fileFallback latches after one failed dial/auth so later file
 	// operations reuse the primary connection without repeatedly timing out.
-	fileMu       sync.Mutex
-	fileEntry    *fileTransport
-	fileFallback bool
-	fileClosed   bool
-	fileStop     chan struct{}
-	fileStopOnce sync.Once
-	fileAuth     fileAuthSnapshot
-	hasShell     atomic.Bool
+	fileMu        sync.Mutex
+	fileEntry     *fileTransport
+	fileFallback  bool
+	fileClosed    bool
+	fileStop      chan struct{}
+	fileStopOnce  sync.Once
+	fileAuth      fileAuthSnapshot
+	hasShell      atomic.Bool
+	shellInputGen atomic.Uint64
 }
 
 // finish closes the done channel once, whichever of the goroutine ending and
@@ -1177,7 +1178,7 @@ func (conn *Conn) connect() error {
 	// until the answer arrives, so a guess that is about to be checked is not
 	// published at all.
 	guess := classifyBanner(serverVersion)
-	ask := !conn.config.interactiveOnly() && !conn.config.ProbesRefused && !conn.config.NoProbes && standardImplementation(serverVersion) &&
+	ask := !conn.config.interactiveOnly() && !conn.config.ProbesRefused && !conn.config.NoProbes && StandardImplementation(serverVersion) &&
 		(guess == SystemUnknown || guess == SystemUbuntu || guess == SystemDebian)
 	conn.update(func(status *Status) {
 		status.Phase = PhaseConnected
@@ -1482,6 +1483,12 @@ func (conn *Conn) authentication(endpoint Endpoint) Authentication {
 // one, so callers can branch on errors.Is.
 func (conn *Conn) explain(err error) error {
 	err = normalizeServerError(err)
+	// A negotiation error includes the peer's algorithm names. Do not
+	// interpret their contents as an authentication failure.
+	var negotiation *ssh.AlgorithmNegotiationError
+	if errors.As(err, &negotiation) {
+		return err
+	}
 	conn.mu.Lock()
 	status := conn.status
 	conn.mu.Unlock()

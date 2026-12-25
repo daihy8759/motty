@@ -8,6 +8,7 @@ import (
 	"motty/internal/i18n"
 	"motty/internal/remotetools"
 	"motty/internal/sshconn"
+	"motty/internal/workbench/icons"
 
 	"github.com/vivaui/viva/components"
 	"github.com/vivaui/viva/gfx"
@@ -912,54 +913,95 @@ func (state *State) remoteStatusLabel(rawState, fallback string) string {
 // 1:1 Prototype Titlebar, Primary Tab Bar, Secondary Filter Bar & Footer Bar
 // =============================================================================
 
-func (w *remoteToolsWindow) declarePrototypeTitlebar() {
-	rp := w.ui.remoteColors()
-	leading, trailing := ui.TitlebarInsets()
-
-	iconGlyph := lucideIcons[iconDocker]
-	iconColor := rp.blue
-	badgeText := ""
-	badgeBg, badgeFg := rp.card, rp.muted
+func (w *remoteToolsWindow) remoteTitlebarMeta(rp remoteVisualColors) (iconGlyph gfx.Icon, iconColor gfx.Color, badgeText string, badgeBg, badgeFg gfx.Color) {
+	iconGlyph = lucideIcons[iconDocker]
+	iconColor = rp.blue
+	badgeBg, badgeFg = rp.card, rp.muted
 	if w.mode == remoteModeProcesses {
 		iconGlyph = lucideIcons[iconProcess]
 		iconColor = rp.green
 		if sys := commandSystem(&w.session).String(); sys != "" {
 			badgeText = strings.ToUpper(sys[:1]) + sys[1:]
 		}
-	} else if w.ui.remote.runtimeKnown {
+		return
+	}
+	if w.ui.remote.runtimeKnown {
 		switch w.ui.remote.runtime {
 		case remotetools.RuntimePodman:
 			iconGlyph = lucideIcons[iconPodman]
 			iconColor = rp.purple
 			badgeText = "Podman"
 			badgeBg, badgeFg = rp.purpleSoft, rp.purple
-		case remotetools.RuntimeContainerd:
+		case remotetools.RuntimeContainerd, remotetools.RuntimeContainerdK8s, remotetools.RuntimeContainerdCRI:
 			iconGlyph = lucideIcons[iconContainerd]
 			iconColor = rp.green
 			badgeText = "containerd"
 			badgeBg, badgeFg = rp.greenSoft, rp.green
+		case remotetools.RuntimeCRIO:
+			iconGlyph = lucideIcons[iconContainerd]
+			iconColor = rp.amber
+			badgeText = "CRI-O"
+			badgeBg, badgeFg = rp.amberSoft, rp.amber
 		default:
 			badgeText = "Docker"
 			badgeBg, badgeFg = rp.blueSoft, rp.blue
 		}
 	}
+	return
+}
 
-	ui.Row().Height(standaloneTitlebarHeight).Shrink(0).Background(rp.shell).
-		PadSides(0, trailing+12, 0, leading+14).
-		Items(ui.Center).Gap(8).MovesWindow().Children(func() {
-		ui.Icon(iconGlyph).Size(16, 16).Color(iconColor).Shrink(0)
-		ui.Text(w.windowTitle()).FontSize(13).Weight(gfx.WeightSemibold).Color(rp.text).Shrink(0)
-		sub := "· " + w.session.Title
-		if w.session.Address != "" && w.session.Address != w.session.Title {
-			sub += " · " + w.session.Address
-		}
-		ui.Text(sub).FontSize(12).Color(rp.muted).Ellipsis().Shrink(1)
-		if badgeText != "" {
-			ui.Row().Height(20).PadSides(0, 7, 0, 7).Radius(5).Background(badgeBg).Items(ui.Center).Shrink(0).Children(func() {
-				ui.Text(badgeText).FontSize(11).Weight(gfx.WeightMedium).Color(badgeFg).Shrink(0)
+func (w *remoteToolsWindow) declarePrototypeTitlebar() {
+	rp := w.ui.remoteColors()
+	pal := w.ui.pal
+	leading, trailing := ui.TitlebarInsets()
+	iconGlyph, iconColor, badgeText, badgeBg, badgeFg := w.remoteTitlebarMeta(rp)
+	canDock := w.owner != nil && !w.owner.terminalOnly
+
+	hoveredChip := canDock && ui.Canvas().Hovered() == hitRemoteToolsDetachedChip
+	chipBg := gfx.Color{}
+	if hoveredChip {
+		chipBg = pal.tabHover
+	}
+
+	ui.Row().Height(standaloneTitlebarHeight-1).Shrink(0).Background(rp.shell).
+		PadSides(0, trailing+8, 0, leading+10).
+		Items(ui.Center).Gap(8).Children(func() {
+		chip := ui.Row().Height(24).Shrink(0).PadSides(0, 8, 0, 6).Gap(6).
+			Items(ui.Center).Radius(radius.item).Background(chipBg)
+		if canDock {
+			chip.HitWith(hitRemoteToolsDetachedChip, w.windowTitle(), gfx.HitOptions{
+				Role:      gfx.RoleButton,
+				SkipFocus: true,
+				Hint:      w.ui.messages.ModuleWindows.DragChipHint,
 			})
+		} else {
+			chip.MovesWindow()
 		}
-		ui.Spacer()
+		chip.Children(func() {
+			ui.Icon(iconGlyph).Size(15, 15).Color(iconColor).Shrink(0)
+			ui.Text(w.windowTitle()).FontSize(13).Weight(gfx.WeightSemibold).Color(rp.text).Shrink(0)
+		})
+		ui.Row().Grow(1).Shrink(1).MinWidth(0).FillHeight().Items(ui.Center).Gap(8).MovesWindow().Children(func() {
+			if sub := w.subtitle(); sub != "" {
+				ui.Text("· " + sub).FontSize(12).Color(rp.muted).Ellipsis().Shrink(1)
+			}
+			if badgeText != "" {
+				ui.Row().Height(20).PadSides(0, 7, 0, 7).Radius(5).Background(badgeBg).Items(ui.Center).Shrink(0).Children(func() {
+					ui.Text(badgeText).FontSize(11).Weight(gfx.WeightMedium).Color(badgeFg).Shrink(0)
+				})
+			}
+			ui.Spacer()
+		})
+		if canDock {
+			dockHint := w.ui.messages.ModuleWindows.DockBack
+			btn := ui.Button(dockHint).Icon(icons.PanelsTopLeft).IconOnly().Ghost().
+				Size(24, 24).Shrink(0).Hit(hitRemoteToolsTitlebarDock, dockHint).
+				Tooltip(dockHint)
+			if btn.Clicked() {
+				owner := w.owner
+				ui.After(func() { owner.dockRemoteToolToPanel(w, nil) })
+			}
+		}
 	})
 	ui.Slot().Height(1).FillWidth().Shrink(0).Background(rp.border)
 }
@@ -1049,7 +1091,7 @@ func (w *remoteToolsWindow) declarePrototypePrimaryToolbar() remoteTab {
 				}
 				ui.Menu(ctxBtn, &view.dockerContextMenuOpen, w.ui.declareRemoteDockerContextMenu)
 			}
-			if w.mode == remoteModeContainers {
+			if w.mode == remoteModeContainers && !w.ui.remoteCRI() {
 				diskDisabled := view.noDocker && view.collectedAt.IsZero()
 				diskBtn := ui.ButtonBase(m.RemoteDiskUsage).Height(30).PadX(10).Gap(6).Radius(7).Outline().Shrink(0).
 					Disabled(diskDisabled).Tooltip(m.RemoteDiskUsage).Hit(hitRemoteDiskUsage, m.RemoteDiskUsage)
@@ -1103,7 +1145,7 @@ func (w *remoteToolsWindow) declareContainerTabStrip(rp remoteVisualColors, dang
 		Draw(func(d *ui.DrawContext) {
 			d.Canvas.RoundedBorder(d.Rect, 9, 1, rp.border, rp.shell)
 		}).Children(func() {
-		for _, candidate := range containerTabChoices {
+		for _, candidate := range w.ui.containerTabs() {
 			active := view.tab == candidate
 			label := w.ui.remoteTabLabel(candidate)
 			count, hasCount := w.ui.remoteTabItemCount(candidate)
@@ -1214,7 +1256,7 @@ func (w *remoteToolsWindow) declarePrototypeSudo(rp remoteVisualColors) {
 		label = w.ui.messages.SudoCommandsDisable
 	}
 	btn := ui.ButtonBase(label).Height(32).PadX(9).Gap(5).Radius(7).Ghost().Shrink(0).
-		Tooltip(label).Hit(hitRemoteSudo, label)
+		Tooltip(label).Hit(w.ui.remoteSudoID(), label)
 	if active {
 		btn = btn.Draw(func(d *ui.DrawContext) {
 			d.Canvas.RoundedBorder(d.Rect, 7, 1, rp.amberBorder, rp.amberSoft)
@@ -1273,7 +1315,7 @@ func (w *remoteToolsWindow) declarePrototypeSecondaryBar(tab remoteTab) {
 	ui.Row().Height(46).Shrink(0).FillWidth().Background(rp.shell).
 		PadSides(0, 16, 0, 16).Items(ui.Center).Gap(10).Children(func() {
 		// Compact search field (260-340px)
-		field := ui.TextField(&search.field, m.RemoteSearch, w.ui.remoteSearchPlaceholder(tab), ui.WithID(hitRemoteSearch)).
+		field := ui.TextField(&search.field, m.RemoteSearch, w.ui.remoteSearchPlaceholder(tab), ui.WithID(w.ui.remoteSearchID())).
 			Width(310).Height(30).Shrink(1).Icon(lucideIcons[iconSearch]).NavigationKeys()
 		if query != "" {
 			field = field.Action(lucideIcons[iconClose], m.RemoteSearchClear)
@@ -1442,7 +1484,7 @@ func (w *remoteToolsWindow) declarePrototypeSecondaryBar(tab remoteTab) {
 			ui.Spacer()
 			if view.searchSummary != "" {
 				ui.Text(view.searchSummary).FontSize(11.5).Color(rp.muted).Ellipsis().Shrink(1).
-					HitWith(hitRemoteSearchScope, view.searchSummary, gfx.HitOptions{Role: gfx.RoleStatus, SkipFocus: true, Hint: view.searchSummary})
+					HitWith(w.ui.remoteSearchScopeID(), view.searchSummary, gfx.HitOptions{Role: gfx.RoleStatus, SkipFocus: true, Hint: view.searchSummary})
 			}
 		}
 	})
@@ -1528,10 +1570,14 @@ func (state *State) declareRemoteRowQuickActions(record *remoteRow, height float
 			case "running":
 				iconAct(m.RemoteRestart, lucideIcons[iconRefresh], rp.muted, hitRemoteRestart, rowDisabled)
 				iconAct(m.RemoteStop, lucideIcons[iconStop], rp.muted, hitRemoteStop, rowDisabled)
-				iconAct(m.RemotePause, lucideIcons[iconPause], rp.muted, hitRemotePause, rowDisabled)
+				if !state.remoteCRI() {
+					iconAct(m.RemotePause, lucideIcons[iconPause], rp.muted, hitRemotePause, rowDisabled)
+				}
 				iconAct(m.RemoteEnterShell, lucideIcons[iconTerminal], rp.blue, hitRemoteShell, shellDisabled)
 			case "paused":
-				iconAct(m.RemoteUnpause, lucideIcons[iconPlay], rp.green, hitRemoteUnpause, rowDisabled)
+				if !state.remoteCRI() {
+					iconAct(m.RemoteUnpause, lucideIcons[iconPlay], rp.green, hitRemoteUnpause, rowDisabled)
+				}
 				iconAct(m.RemoteStop, lucideIcons[iconStop], rp.muted, hitRemoteStop, rowDisabled)
 			default:
 				iconAct(m.RemoteStart, lucideIcons[iconPlay], rp.green, hitRemoteStart, rowDisabled)
@@ -1584,9 +1630,11 @@ func (state *State) declareRemoteRowQuickActions(record *remoteRow, height float
 			}
 
 		case remoteImages:
-			iconAct(m.RemoteImageHistory, lucideIcons[iconHistory], rp.muted, hitRemoteImageHistory, false)
-			iconAct(m.RemoteImageTag, lucideIcons[iconTags], rp.muted, hitRemoteImageTag, rowDisabled)
-			iconAct(m.RemoteExport, lucideIcons[iconFileDown], rp.muted, hitRemoteExport, rowDisabled)
+			if !state.remoteCRI() {
+				iconAct(m.RemoteImageHistory, lucideIcons[iconHistory], rp.muted, hitRemoteImageHistory, false)
+				iconAct(m.RemoteImageTag, lucideIcons[iconTags], rp.muted, hitRemoteImageTag, rowDisabled)
+				iconAct(m.RemoteExport, lucideIcons[iconFileDown], rp.muted, hitRemoteExport, rowDisabled)
+			}
 			removeLabel := m.RemoteRemove
 			if record.inUse {
 				removeLabel = m.RemoteImageInUseRemove
@@ -1700,7 +1748,7 @@ func (w *remoteToolsWindow) declarePrototypeFooterBar(tab remoteTab) {
 		ui.Text(status).FontSize(11.5).Color(statusColor).Ellipsis().Grow(1).Shrink(1)
 		if rightText != "" {
 			ui.Text(rightText).FontSize(11.5).Color(rp.faint).Shrink(0).
-				HitWith(hitRemoteSnapshotStatus, rightText, gfx.HitOptions{Role: gfx.RoleStatus, SkipFocus: true, Hint: view.searchSummary})
+				HitWith(w.ui.remoteSnapshotStatusID(), rightText, gfx.HitOptions{Role: gfx.RoleStatus, SkipFocus: true, Hint: view.searchSummary})
 		}
 	})
 }

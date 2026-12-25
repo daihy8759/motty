@@ -32,9 +32,10 @@ func normalizeTerminalFontSize(value float32) float32 {
 	return min(max(float32(math.Round(float64(value))), terminalFontSizeMin), terminalFontSizeMax)
 }
 
-// zoomTerminal changes the font size by delta points, or back to the default
-// when reset is set, and tells the user which size it is now. A keyboard step
-// saves at once; a wheel gesture defers its save and calls applyZoom instead.
+// zoomTerminal changes the font size by delta points, or back to the size set
+// in settings when reset is set, and tells the user which size it is now. A
+// keyboard step saves at once; a wheel gesture defers its save and calls
+// applyZoom instead.
 func (state *State) zoomTerminal(delta float32, reset bool) {
 	if state.applyZoom(delta, reset) {
 		state.save()
@@ -47,7 +48,10 @@ func (state *State) zoomTerminal(delta float32, reset bool) {
 func (state *State) applyZoom(delta float32, reset bool) bool {
 	size := state.terminalFontSize + delta
 	if reset {
-		size = terminalFontSizeDefault
+		size = state.terminalFontSizeBase
+		if size <= 0 {
+			size = terminalFontSizeDefault
+		}
 	}
 	size = min(max(size, terminalFontSizeMin), terminalFontSizeMax)
 	changed := state.setTerminalFontSize(size)
@@ -351,6 +355,16 @@ func (state *State) setTerminalFontSize(value float32) bool {
 	return true
 }
 
+// setTerminalFontSizeSetting changes the configured size from the settings
+// controls: it becomes both the current size and the value Ctrl+0 returns to.
+func (state *State) setTerminalFontSizeSetting(value float32) bool {
+	value = normalizeTerminalFontSize(value)
+	baseChanged := state.terminalFontSizeBase != value
+	state.terminalFontSizeBase = value
+	sizeChanged := state.setTerminalFontSize(value)
+	return baseChanged || sizeChanged
+}
+
 func (state *State) setTerminalFontFace(face gfx.MonoFace) bool {
 	if face > gfx.MonoClassic && gfx.MonoFamilyName(face) == "" && len(gfx.MonoFallbacks(face)) == 0 && !gfx.MonoIsClassic(face) {
 		face = gfx.MonoSystem
@@ -518,6 +532,9 @@ func (state *State) openSettings() {
 	// the page (scroll offsets, drawer, and visit state). Only opening settings
 	// anew starts back at the top.
 	reopen := !state.settingsTab
+	if reopen || state.settingsCategory == settingsGeneral {
+		state.jmsHandlerQueried = false
+	}
 	state.settingsTab = true
 	state.setActiveSection(sectionSettings)
 	state.settings.pageMotion, state.settings.navMotion = gfx.Motion{}, gfx.Motion{}
@@ -737,6 +754,8 @@ func (state *State) applyLanguage() {
 	state.refreshGlobalShortcutError()
 	for index := range state.sessions {
 		state.sessions[index].reconnectText = ""
+		state.sessions[index].tabProgramValid = false
+		state.sessions[index].tabDetailValid = false
 		state.describe(&state.sessions[index])
 		if view := state.sessions[index].files; view != nil {
 			state.refreshLocalCoverage(&view.lfolder)
@@ -788,6 +807,9 @@ func (state *State) clickSettings(id gfx.ID) bool {
 	case hitSettingsNumberDuplicateTabs:
 		state.numberDuplicateTabs = !state.numberDuplicateTabs
 		changed = true
+	case hitSettingsRDPConfirmFiles:
+		state.rdpConfirmFiles = !state.rdpConfirmFiles
+		changed = true
 	case hitSettingsSFTPRenameOnClick:
 		state.sftpRenameOnClick = !state.sftpRenameOnClick
 		changed = true
@@ -797,6 +819,9 @@ func (state *State) clickSettings(id gfx.ID) bool {
 		changed = true
 	case hitSettingsJMSHandlerToggle:
 		changed = state.toggleJMSHandler()
+	case hitSettingsJMSHandlerOpenSettings:
+		state.openJMSHandlerSystemSettings()
+		return true
 	case hitSettingsVerticalTabsAutoHide:
 		changed = state.setVerticalTabsAutoHide(!state.verticalTabs.autoHide)
 	case hitSettingsVerticalTabsGrouping:
@@ -838,11 +863,11 @@ func (state *State) clickSettings(id gfx.ID) bool {
 	case hitSettingsTextSizeReset:
 		changed = state.setInterfaceTextSize(interfaceTextSizeDefault)
 	case hitSettingsFontSizeDown:
-		changed = state.setTerminalFontSize(state.terminalFontSize - 1)
+		changed = state.setTerminalFontSizeSetting(state.terminalFontSizeBase - 1)
 	case hitSettingsFontSizeUp:
-		changed = state.setTerminalFontSize(state.terminalFontSize + 1)
+		changed = state.setTerminalFontSizeSetting(state.terminalFontSizeBase + 1)
 	case hitSettingsFontSizeReset:
-		changed = state.setTerminalFontSize(terminalFontSizeDefault)
+		changed = state.setTerminalFontSizeSetting(terminalFontSizeDefault)
 	case hitSettingsPasteLineDelayValue:
 		state.beginPasteLineDelayEdit()
 	case hitSettingsScrollbackMinus:
@@ -851,6 +876,8 @@ func (state *State) clickSettings(id gfx.ID) bool {
 		changed = state.stepTerminalScrollback(terminalScrollbackStep)
 	case hitSettingsScrollbackValue:
 		state.beginScrollbackEdit()
+	case hitSettingsScrollbackUnlimited:
+		changed = state.setTerminalScrollbackUnlimited(!state.terminalScrollbackUnlimited)
 	case hitSettingsWorkspacePanesMinus:
 		changed = state.stepWorkspacePanes(-1)
 	case hitSettingsWorkspacePanesPlus:
@@ -894,6 +921,9 @@ func (state *State) clickSettings(id gfx.ID) bool {
 		state.clickSSHSync(id)
 	case hitSessionLogsSettingsToggle:
 		changed = state.toggleSessionLogs()
+	case hitVaultSSHAgentToggle:
+		state.toggleVaultSSHAgent()
+		return true
 	case hitSessionLogsSettingsClear:
 		state.askClearSessionLogs(false)
 	case hitSessionLogsSettingsClearAll:
@@ -920,12 +950,33 @@ func (state *State) setTerminalScrollback(value int) bool {
 	return true
 }
 
+// setTerminalScrollbackUnlimited switches between the line count and keeping
+// every line, applying the choice to the terminals that are open.
+func (state *State) setTerminalScrollbackUnlimited(unlimited bool) bool {
+	if state.terminalScrollbackUnlimited == unlimited {
+		return false
+	}
+	state.terminalScrollbackUnlimited = unlimited
+	state.applyTerminalScrollback()
+	return true
+}
+
+// effectiveTerminalScrollback is what a terminal is created or updated with:
+// its line count, or UnlimitedScrollback when the switch is on.
+func (state *State) effectiveTerminalScrollback() int {
+	if state.terminalScrollbackUnlimited {
+		return terminalScrollbackUnlimited
+	}
+	return state.terminalScrollback
+}
+
 // applyTerminalScrollback applies the limit the page's choice already wrote to
 // the terminals that are open.
 func (state *State) applyTerminalScrollback() {
+	limit := state.effectiveTerminalScrollback()
 	for index := range state.sessions {
 		if terminal := state.sessions[index].term; terminal != nil {
-			terminal.screen.SetScrollbackLimit(state.terminalScrollback)
+			terminal.screen.SetScrollbackLimit(limit)
 			terminal.selection.trim(terminal.screen)
 			terminal.find.refreshIfChanged(terminal, state.messages, 0)
 		}
@@ -1087,6 +1138,7 @@ var (
 	settingsOutputLogTimeChoices   = [...]outputLogTimeFormat{outputLogTimeOff, outputLogTimeSeconds, outputLogTimeMilliseconds}
 	settingsIntenseChoices         = [...]terminalIntense{intenseBoth, intenseBright, intenseBold, intensePlain}
 	settingsCursorThicknessChoices = [...]cursorThickness{cursorThin, cursorNormal, cursorThick}
+	settingsCursorTrailChoices     = [...]cursorTrailMode{cursorTrailOff, cursorTrailFast, cursorTrailSmooth, cursorTrailCustom}
 	settingsClipboardChoices       = [...]terminalClipboardPolicy{terminalClipboardBlock, terminalClipboardAsk, terminalClipboardAllow}
 	settingsCursorStyleChoices     = [...]terminalCursorStyle{cursorBlock, cursorBar, cursorUnderline}
 	settingsTabTitleChoices        = [...]tabTitleMode{tabTitleConnection, tabTitleTerminal, tabTitleDirectory}
@@ -1193,6 +1245,19 @@ func (state *State) settingsCursorStyleLabel(style terminalCursorStyle) string {
 	return m.CursorShapeBlock
 }
 
+func (state *State) settingsCursorTrailLabel(mode cursorTrailMode) string {
+	m := state.messages.Tools
+	switch mode {
+	case cursorTrailFast:
+		return m.CursorTrailFast
+	case cursorTrailSmooth:
+		return m.CursorTrailSmooth
+	case cursorTrailCustom:
+		return m.CursorTrailCustom
+	}
+	return m.CursorTrailOff
+}
+
 func (state *State) settingsTabTitleLabel(mode tabTitleMode) string {
 	m := state.messages.Tools
 	switch mode {
@@ -1262,6 +1327,12 @@ func (state *State) settingsKey(event gfx.KeyEvent) (gfx.EventResult, bool) {
 			return result, true
 		}
 		if result, handled := state.stepperKey(event, &state.scrollbackEdit, hitSettingsScrollbackValue, state.commitScrollbackEdit); handled {
+			return result, true
+		}
+		if result, handled := state.stepperKey(event, &state.autoLogFileSizeEdit, hitAutoLogSegmentValue, state.commitAutoLogFileSizeEdit); handled {
+			return result, true
+		}
+		if result, handled := state.stepperKey(event, &state.autoLogKeepEdit, hitAutoLogKeepValue, state.commitAutoLogKeepEdit); handled {
 			return result, true
 		}
 	}

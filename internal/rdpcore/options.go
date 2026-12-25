@@ -99,6 +99,18 @@ type Options struct {
 	Password string // Login password
 	Domain   string // Windows domain (optional)
 
+	// AskRedirectPassword is called when the server redirects the connection
+	// to an account other than Username and Domain and sends no password for
+	// it (Motty addition): the user's own password is never offered to another
+	// account, and asking beats a logon bound to fail with an empty one. It is
+	// called before the password's first use (under TLS and NLA after the
+	// target's certificate was checked; Standard RDP Security has none to
+	// check), at most once per account for the life of the
+	// Client: reconnections reuse the answer. An error ends the attempt, and
+	// later ones to that account, as a refused logon. Nil sends no password,
+	// as upstream did.
+	AskRedirectPassword func(domain, username string) (string, error)
+
 	// AlternateShell is the program the server starts instead of its default
 	// desktop shell. Bastion hosts that carry one-time single sign-on
 	// credentials in this field (ActiveX StartProgram, FreeRDP /shell) need it.
@@ -115,16 +127,18 @@ type Options struct {
 	NoAVC              bool   // Disable H.264/AVC codec (force RemoteFX/ClearCodec)
 	// H264DecoderFactory, when set, enables H.264/AVC in the graphics
 	// pipeline: the factory is called once per AVC surface to create that
-	// surface's decoder, and the decoded picture is blitted into the surface.
-	// Nil, or NoAVC, leaves H.264 out of the advertised capabilities so the
-	// server sends RemoteFX or ClearCodec.
+	// surface's decoder, the decoded picture is blitted into the surface, and
+	// AVC444/AVC444v2 pictures have their two YUV 4:2:0 views combined. Nil,
+	// or NoAVC, leaves H.264 out of the advertised capabilities so the server
+	// sends RemoteFX or ClearCodec.
 	H264DecoderFactory egfx.H264DecoderFactory
-	// H264TextureDecoderFactory, when set, enables H.264/AVC with a GPU
-	// decoder that draws each surface into a shared texture the window
-	// renderer samples directly, instead of reading the picture back through
-	// memory. It takes precedence over H264DecoderFactory; a surface whose
+	// H264TextureDecoderFactory, when set, enables AVC420 with a GPU decoder
+	// that draws each surface into a shared texture the window renderer
+	// samples directly, instead of reading the picture back through memory.
+	// It takes precedence over H264DecoderFactory for AVC420; a surface whose
 	// GPU decoder cannot be created falls back to H264DecoderFactory when one
-	// is set. Nil leaves the CPU path.
+	// is set, and an AVC444 picture moves the surface to that CPU path. Nil
+	// leaves the CPU path.
 	H264TextureDecoderFactory egfx.H264TextureDecoderFactory
 
 	// Experience (visual effects)

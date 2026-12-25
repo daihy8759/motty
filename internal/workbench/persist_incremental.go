@@ -317,6 +317,7 @@ func sameSavedHost(left, right savedHost) bool {
 		sameSavedLoginExpect(left.LoginExpect, right.LoginExpect) &&
 		left.Protocol == right.Protocol && left.Encoding == right.Encoding && left.AutoMirror == right.AutoMirror &&
 		left.WSLDirectory == right.WSLDirectory && left.WSLNoGUI == right.WSLNoGUI &&
+		left.LocalDirectory == right.LocalDirectory &&
 		left.Terminal == right.Terminal && left.ETPort == right.ETPort &&
 		left.Line == right.Line && left.Flow == right.Flow && left.Backspace == right.Backspace && left.EnterCRLF == right.EnterCRLF &&
 		sameSavedProxy(left.Proxy, right.Proxy) &&
@@ -328,17 +329,19 @@ func sameSavedHost(left, right savedHost) bool {
 		left.ForwardX11 == right.ForwardX11 && left.AgentForward == right.AgentForward && left.ShareTabs == right.ShareTabs &&
 		left.InteractiveOnly == right.InteractiveOnly && left.DeviceConsole == right.DeviceConsole &&
 		left.SendLocale == right.SendLocale &&
-		left.NoHistory == right.NoHistory && left.NoShellIntegration == right.NoShellIntegration &&
+		left.NoHistory == right.NoHistory && left.NoShellIntegration == right.NoShellIntegration && left.Sixel == right.Sixel &&
 		left.AutoRecord == right.AutoRecord && left.LoginCommand == right.LoginCommand && left.SetEnv == right.SetEnv &&
 		left.LoginCommandPolicy == right.LoginCommandPolicy && left.LoginPrompt == right.LoginPrompt && left.Transfer == right.Transfer &&
 		left.SFTPLocalStart == right.SFTPLocalStart && left.SFTPRemoteStart == right.SFTPRemoteStart &&
+		left.FTPMode == right.FTPMode && left.ContainerTool == right.ContainerTool &&
 		left.IdleKeepAliveSeconds == right.IdleKeepAliveSeconds && left.IdleInput == right.IdleInput &&
 		left.IdleInputCustom == right.IdleInputCustom &&
 		slices.Equal(left.RemoteLogPaths, right.RemoteLogPaths) &&
-		left.ViaSSH == right.ViaSSH && left.Clipboard == right.Clipboard && left.Console == right.Console &&
+		left.ViaSSH == right.ViaSSH && left.Clipboard == right.Clipboard && left.ReadOnly == right.ReadOnly && left.ShowLocalPointer == right.ShowLocalPointer && left.Console == right.Console &&
 		left.NoAudio == right.NoAudio && left.Microphone == right.Microphone && left.AllMonitors == right.AllMonitors && left.SharedFolder == right.SharedFolder && left.AlternateShell == right.AlternateShell &&
 		left.StandardSecurity == right.StandardSecurity && left.StandardFallback == right.StandardFallback && left.TLSOnly == right.TLSOnly && left.LegacyTLS == right.LegacyTLS &&
 		left.RawNTLM == right.RawNTLM && left.NoH264 == right.NoH264 &&
+		left.AutoFullscreen == right.AutoFullscreen &&
 		left.ReconnectOnResize == right.ReconnectOnResize &&
 		left.Chromeless == right.Chromeless && left.TLS == right.TLS &&
 		left.ColorDepth == right.ColorDepth && left.DesktopEncoding == right.DesktopEncoding &&

@@ -41,6 +41,7 @@ import (
 	"net"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -205,6 +206,12 @@ type Client struct {
 	arcCookie    *sec.AutoReconnectCookie // set when server sends ARC_SC_PRIVATE_PACKET
 	clientRandom [32]byte                 // preserved for HMAC verifier on reconnect
 
+	// serverErrorInfo is the Set Error Info code the server reported in a
+	// running session, zero until one arrives. The server sends it right
+	// before ending the connection, so it names why the connection ends
+	// instead of reporting the close that follows as a transport failure.
+	serverErrorInfo atomic.Uint32
+
 	// Dynamic virtual channels (DRDYNVC)
 	dvc          *dvc.Handler
 	onDynChannel func(name string, ch *dvc.DynChannel)
@@ -262,6 +269,33 @@ type Client struct {
 	// redirections counts how many redirections the current chain followed.
 	redirection  *pdu.RedirectInfo
 	redirections int
+	// redirectAnswers is what Options.AskRedirectPassword answered for each
+	// account, and redirectRefusals the error it ended with, both keyed by
+	// RedirectAccountKey so an account is asked about once however often its
+	// credentials are read and however the server spells it: by every NLA
+	// probe, the TLS-only fallback, and the reconnections of a session that a
+	// redirection keeps sending there (Motty addition).
+	redirectAnswers  map[string]redirectAnswer
+	redirectRefusals map[string]error
+	// chainDomain and chainUser, when chained, are the account the connection
+	// a redirection came from logged on as: what a redirection leaves out
+	// comes from it, not from Options, as FreeRDP keeps the account an
+	// earlier hop set (Motty addition).
+	// chainPassword, when chainHasPassword, is the password a redirection
+	// sent for that account, which a later one that sends none goes on with.
+	chainDomain, chainUser string
+	chained                bool
+	chainPassword          string
+	chainHasPassword       bool
+	// askedPassword says the last credentials() gave a password the user was
+	// asked for a redirected account, so its refusal names that account:
+	// askedDomain\askedUser, spelled as it was asked.
+	askedPassword          bool
+	askedDomain, askedUser string
+	// sentPassword says the last credentials() gave a password a redirection
+	// sent that is neither the user's own nor an answer the user gave, so its
+	// refusal is not the user's (see ownerOfSent).
+	sentPassword bool
 
 	// Reusable send buffer (zero allocs in steady state)
 	sendBuf []byte
@@ -338,6 +372,19 @@ type Client struct {
 	// outputSuppressed says the server was told to stop sending picture
 	// updates because nobody is looking at the desktop.
 	outputSuppressed atomic.Bool
+	// outputWanted is the owner's latest request; it is applied once the
+	// connection is active and not reactivating.
+	outputWanted atomic.Bool
+	outputSyncMu sync.Mutex
+
+	// The server's Demand Active General Capability Set declares whether it
+	// accepts Refresh Rect and Suppress Output PDUs (MS-RDPBCGR 2.2.7.1.1).
+	// Both default to supported until a Demand Active says otherwise.
+	refreshRectUnsupported    atomic.Bool
+	suppressOutputUnsupported atomic.Bool
+	// reactivating is set from Deactivate All until the new activation's
+	// capabilities and finalization complete (MS-RDPBCGR 1.3.1.3).
+	reactivating atomic.Bool
 
 	// Control
 	done            chan struct{}
@@ -405,6 +452,7 @@ const maxRoutingToken = 239
 // the system daemon to the user's session (MS-RDPBCGR 2.2.13.1, 3.2.5.2.2).
 func (c *Client) Connect() error {
 	c.redirections = 0
+	c.chained, c.chainHasPassword, c.chainPassword = false, false, ""
 	return c.connectFollowing()
 }
 
@@ -433,6 +481,7 @@ func (c *Client) connectFollowing() error {
 		}
 		c.logRedirection(redirect.Info)
 		c.resetForReconnect()
+		c.chainFrom()
 		c.redirection = redirect.Info
 	}
 }
@@ -453,24 +502,154 @@ func (c *Client) targetAddr() string {
 	return net.JoinHostPort(c.targetHost(), strconv.Itoa(c.opts.Port))
 }
 
-// credentials are the account the connection in flight authenticates with:
-// the ones the redirection supplies, else Options. A redirection without a
-// domain leaves the domain the user gave.
-func (c *Client) credentials() (domain, username, password string) {
-	if c.redirection == nil {
-		return c.opts.Domain, c.opts.Username, c.opts.Password
+// chainFrom records the account of the connection in flight, and the password
+// a redirection sent for it, for the redirection that connection is left for.
+func (c *Client) chainFrom() {
+	domain, username := c.account()
+	switch {
+	case c.redirection != nil && c.redirection.Flags&pdu.LBPassword != 0:
+		c.chainPassword = redirectPassword(c.redirection)
+		c.chainHasPassword = c.chainPassword != ""
+	case c.chained && c.chainHasPassword && c.chainAccount(domain, username):
+		// The account goes on, and the password sent for it with it.
+	default:
+		c.chainHasPassword, c.chainPassword = false, ""
 	}
-	domain = c.opts.Domain
+	c.chainDomain, c.chainUser, c.chained = domain, username, true
+}
+
+// account is the account the connection in flight authenticates as: the
+// domain and user name the redirection supplies, and for those it leaves out
+// the account of the connection it came from, at first the user's own
+// (Motty: upstream sent no user name then).
+func (c *Client) account() (domain, username string) {
+	domain, username = c.opts.Domain, c.opts.Username
+	if c.redirection == nil {
+		return domain, username
+	}
+	if c.chained {
+		domain, username = c.chainDomain, c.chainUser
+	}
 	if c.redirection.Flags&pdu.LBDomain != 0 {
 		domain = c.redirection.Domain
 	}
 	if c.redirection.Flags&pdu.LBUsername != 0 {
 		username = c.redirection.Username
 	}
-	if c.redirection.Flags&pdu.LBPassword != 0 {
-		password = redirectPassword(c.redirection)
+	return domain, username
+}
+
+// credentials are account() and its password: the redirection's when it
+// sends one; the user's own while the account is still the user's, as a broker
+// that sends the client on after NLA usually names no password; and for an
+// account the redirection names instead, the one Options.AskRedirectPassword
+// gives, never the user's (Motty: upstream sent an empty password whenever the
+// redirection named none). Another spelling of the user's account (CORP\alice
+// for alice, a UPN for a NetBIOS name) counts as another account: whether it
+// is the same one cannot be told from the names, so the user is asked.
+// ownerOfSent records whose password a redirection sent for domain\username,
+// so that its refusal is put to the right one: the user's own password sent
+// back is the user's, an answer the user gave for the account sent back is
+// that answer, and anything else is the redirection's, which asking the user
+// again cannot fix.
+type redirectAnswer struct {
+	domain, username, password string
+}
+
+// RedirectAccountKey returns the key under which answers, refusals and
+// retries for an account a redirection names are kept: its domain and user
+// name without regard to case, since the server may spell them differently on
+// each hop. It is for maps, not display.
+func RedirectAccountKey(domain, username string) string {
+	return strings.ToLower(domain) + `\` + strings.ToLower(username)
+}
+
+func (c *Client) ownerOfSent(domain, username, password string) {
+	// An answer first: the user may have typed the same password for another
+	// account, and its refusal is that account's, not the user's own.
+	if asked, ok := c.answeredFor(domain, username, password); ok {
+		c.askedPassword = true
+		c.askedDomain, c.askedUser = asked.domain, asked.username
+		return
 	}
-	return domain, username, password
+	// The user's own password sent back is theirs only for their own
+	// account: another account that happens to use the same password is
+	// still the redirection's, and its refusal must not be put to the user.
+	if password != "" && password == c.opts.Password && c.ownAccount(domain, username) {
+		return
+	}
+	c.sentPassword = true
+}
+
+// answeredFor finds the answer the user gave for domain\username, as it was
+// asked, when that answer is password,.
+func (c *Client) answeredFor(domain, username, password string) (redirectAnswer, bool) {
+	answer, ok := c.redirectAnswers[RedirectAccountKey(domain, username)]
+	return answer, ok && answer.password == password
+}
+
+// chainAccount reports whether domain\username is the account an earlier
+// redirection sent a password for, spelled in any case.
+func (c *Client) chainAccount(domain, username string) bool {
+	return strings.EqualFold(domain, c.chainDomain) && strings.EqualFold(username, c.chainUser)
+}
+
+// ownAccount reports whether domain\username is the user's own account, as
+// Options names it.
+func (c *Client) ownAccount(domain, username string) bool {
+	return strings.EqualFold(domain, c.opts.Domain) && strings.EqualFold(username, c.opts.Username)
+}
+
+func (c *Client) credentials() (domain, username, password string, err error) {
+	domain, username = c.account()
+	c.askedPassword, c.sentPassword = false, false
+	switch {
+	case c.redirection == nil:
+		return domain, username, c.opts.Password, nil
+	case c.redirection.Flags&pdu.LBPassword != 0 && redirectPassword(c.redirection) != "":
+		// A field that is no password as text (a cookie for RDSTLS) counts as
+		// none, as chainFrom counts it.
+		password = redirectPassword(c.redirection)
+		c.ownerOfSent(domain, username, password)
+		return domain, username, password, nil
+	case c.chained && c.chainHasPassword && c.chainAccount(domain, username):
+		// An earlier redirection sent this account's password.
+		c.ownerOfSent(domain, username, c.chainPassword)
+		return domain, username, c.chainPassword, nil
+	case c.ownAccount(domain, username):
+		return domain, username, c.opts.Password, nil
+	case c.selectedProtocol == x224.ProtocolRDSTLS:
+		// The redirection's cookie has authenticated the session: there is
+		// no password left to ask the user for.
+		return domain, username, "", nil
+	case c.opts.AskRedirectPassword == nil:
+		return domain, username, "", nil
+	}
+	key := RedirectAccountKey(domain, username)
+	if err := c.redirectRefusals[key]; err != nil {
+		return domain, username, "", err
+	}
+	answer, ok := c.redirectAnswers[key]
+	if !ok {
+		var err error
+		if answer.password, err = c.opts.AskRedirectPassword(domain, username); err != nil {
+			// Fatal: no NLA probe or TLS-only fallback runs, each of which
+			// would read the credentials, and so ask, again.
+			err = fmt.Errorf("%w: password for the redirected account: %w: %w", ErrAuthFailed, nla.ErrCredentialsFatal, err)
+			if c.redirectRefusals == nil {
+				c.redirectRefusals = map[string]error{}
+			}
+			c.redirectRefusals[key] = err
+			return domain, username, "", err
+		}
+		answer.domain, answer.username = domain, username
+		if c.redirectAnswers == nil {
+			c.redirectAnswers = map[string]redirectAnswer{}
+		}
+		c.redirectAnswers[key] = answer
+	}
+	c.askedPassword, c.askedDomain, c.askedUser = true, answer.domain, answer.username
+	return domain, username, answer.password, nil
 }
 
 // redirectionHoldsCookie reports whether the redirection in flight carries its
@@ -484,7 +663,7 @@ func (c *Client) redirectionHoldsCookie() bool {
 // reference clients do for a redirection that holds its password as a cookie.
 func (c *Client) rdstlsAuth() error {
 	c.logNla.LogAttrs(context.Background(), slog.LevelInfo, "RDSTLS authentication")
-	domain, username, _ := c.credentials()
+	domain, username := c.account()
 	err := rdstls.Authenticate(c.tlsConn, c.logNla, rdstls.Credentials{
 		RedirectionGUID: c.redirection.RedirectionGUID,
 		Username:        username,
@@ -496,7 +675,8 @@ func (c *Client) rdstlsAuth() error {
 		return nil
 	}
 	if errors.Is(err, rdstls.ErrRefused) {
-		return fmt.Errorf("%w: RDSTLS: %w", ErrAuthFailed, err)
+		// The cookie is the redirection's, never the user's password.
+		return fmt.Errorf("%w: %w: RDSTLS: %w", ErrAuthFailed, ErrRedirectPasswordRefused, err)
 	}
 	return fmt.Errorf("%w: RDSTLS: %w", ErrNegotiationFailed, err)
 }
@@ -546,6 +726,7 @@ func (c *Client) logRedirection(ri *pdu.RedirectInfo) {
 // connect establishes the connection; see Connect for the redirections.
 func (c *Client) connect() error {
 	c.setState(StateConnecting)
+	c.serverErrorInfo.Store(0)
 
 	// Step 1: TCP connection
 	addr := c.targetAddr()
@@ -785,6 +966,12 @@ func (c *Client) connect() error {
 	// redirection this connection followed is spent; under the lock, because
 	// the receive loop may hand over the next one from its own goroutine.
 	c.closeMu.Lock()
+	// A redirection during the session starts from the account it logged on as.
+	if c.redirection != nil {
+		c.chainFrom()
+	} else {
+		c.chained, c.chainHasPassword, c.chainPassword = false, false, ""
+	}
 	c.redirection = nil
 	c.reconnecting = false
 	if c.closeRequested {
@@ -1240,13 +1427,23 @@ func (c *Client) credsspAuth() error {
 	if c.rawNTLM {
 		authenticate = nla.AuthenticateRawNTLM
 	}
-	domain, username, password := c.credentials()
+	domain, username, password, err := c.credentials()
+	if err != nil {
+		return err
+	}
 	if err := authenticate(c.tlsConn, c.tlsCert, c.logNla, c.targetHost(), domain, username, password, ver); err != nil {
 		// Motty divergence: %w, so that nla.ErrCredentialsFatal survives and the
 		// caller stops at the first refusal. Upstream wrapped with %v, which hid it
 		// and made one wrong password into 14 logon attempts (an account lockout
 		// threshold of 10 is common).
 		if errors.Is(err, nla.ErrCredentialsFatal) {
+			if c.askedPassword {
+				// Named as it was asked, which the answer is kept under.
+				return &RedirectedAccountError{Domain: c.askedDomain, Username: c.askedUser, Err: err}
+			}
+			if c.sentPassword {
+				return fmt.Errorf("%w: %w: %s\\%s: %w", ErrAuthFailed, ErrRedirectPasswordRefused, domain, username, err)
+			}
 			return fmt.Errorf("%w: %w", ErrAuthFailed, err)
 		}
 		return fmt.Errorf("%w: CredSSP: %w", ErrNegotiationFailed, err)
@@ -2065,7 +2262,10 @@ func (c *Client) sendClientInfo() error {
 		perfFlags |= sec.PerfDisablePlaybackSounds
 	}
 
-	domain, username, password := c.credentials()
+	domain, username, password, err := c.credentials()
+	if err != nil {
+		return err
+	}
 	// The computer's time zone, which a server that redirects it
 	// shows the session's clock by (upstream said UTC).
 	zone := time.Local
@@ -2505,6 +2705,8 @@ func (c *Client) handleCapabilitiesExchange() error {
 	// Parse server capabilities and build a bitfield for conditional cap echo.
 	c.serverCaps = 0
 	c.serverInputFlags.Store(0)
+	c.refreshRectUnsupported.Store(false)
+	c.suppressOutputUnsupported.Store(false)
 	if serverCaps, err := caps.DecodeCapabilitySets(c.logPdu, da.CapabilitySets, da.NumberCapabilities); err == nil {
 		for _, sc := range serverCaps {
 			if sc.Type < 32 {
@@ -2512,6 +2714,13 @@ func (c *Client) handleCapabilitiesExchange() error {
 			}
 			c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "server capability", util.Hex4("type", sc.Type), slog.Int("payloadLen", len(sc.Payload)))
 			switch sc.Type {
+			case caps.TypeGeneral:
+				if len(sc.Payload) >= 20 {
+					c.refreshRectUnsupported.Store(sc.Payload[18] == 0)
+					c.suppressOutputUnsupported.Store(sc.Payload[19] == 0)
+					c.logPdu.LogAttrs(context.Background(), slog.LevelDebug, "server refresh/suppress support",
+						slog.Bool("refreshRect", sc.Payload[18] != 0), slog.Bool("suppressOutput", sc.Payload[19] != 0))
+				}
 			case caps.TypeInput:
 				if len(sc.Payload) >= 2 {
 					c.serverInputFlags.Store(uint32(binary.LittleEndian.Uint16(sc.Payload)))
@@ -2998,7 +3207,7 @@ func (c *Client) dispatchPacket(pktType tpkt.PacketType, actionByte byte, data [
 		switch mcs.PDUType(mcsPayload) {
 		case mcs.DomainMCSPDUDisconnectProviderUltimatum:
 			reason, _ := mcs.DecodeDisconnectProviderUltimatum(c.logMcs, mcsPayload)
-			c.handleDisconnect(fmt.Errorf("%w: MCS Disconnect Provider Ultimatum (reason=%d)", ErrDisconnected, reason))
+			c.handleDisconnect(fmt.Errorf("%w: MCS Disconnect Provider Ultimatum (reason=%d)", ErrSessionEnded, reason))
 			return true
 		case mcs.DomainMCSPDUSendDataIndication:
 			channelID, userData, err := mcs.DecodeSendDataIndication(c.logMcs, mcsPayload)
@@ -3042,6 +3251,7 @@ func (c *Client) dispatchPacket(pktType tpkt.PacketType, actionByte byte, data [
 func (c *Client) resetForReconnect() {
 	// Mark disconnected first so new Send* calls return ErrNotConnected.
 	c.setState(StateDisconnected)
+	c.serverErrorInfo.Store(0)
 
 	if c.tlsConn != nil {
 		c.tlsConn.Close()
@@ -3113,6 +3323,9 @@ func (c *Client) resetForReconnect() {
 	c.shareID.Store(0)
 	c.serverCaps = 0
 	c.serverInputFlags.Store(0)
+	c.refreshRectUnsupported.Store(false)
+	c.suppressOutputUnsupported.Store(false)
+	c.reactivating.Store(false)
 
 	c.fragBuf = c.fragBuf[:0]
 	c.fragCode = 0
@@ -3257,6 +3470,13 @@ func (c *Client) handleDisconnect(err error) {
 		return
 	}
 
+	// A Set Error Info PDU names the reason the server is ending the session.
+	// The close that follows reads as a transport error on its own; report the
+	// server's reason instead so a caller knows not to reconnect.
+	if code := c.serverErrorInfo.Load(); code != 0 {
+		err = &ServerErrorInfo{Code: code}
+	}
+
 	// Server-initiated disconnect (logoff, admin kick) — don't reconnect.
 	if c.opts.AutoReconnect && !errors.Is(err, ErrDisconnected) {
 		c.reconnecting = true
@@ -3399,6 +3619,7 @@ func (c *Client) handleSlowPathPDU(data []byte) {
 		if len(payload) >= 4 {
 			code := binary.LittleEndian.Uint32(payload[0:4])
 			if code != 0 {
+				c.serverErrorInfo.Store(code)
 				c.logPdu.LogAttrs(context.Background(), slog.LevelWarn, "server Set Error Info", util.Hex8("code", code), slog.String("name", pdu.ErrorInfoName(code)))
 			}
 		}
@@ -3575,6 +3796,13 @@ func (c *Client) closeTransport() {
 // (MS-RDPBCGR 1.3.1.3 Deactivation-Reactivation Sequence).
 func (c *Client) handleReactivation() {
 	c.log.LogAttrs(context.Background(), slog.LevelInfo, "reactivation: waiting for new Demand Active")
+	c.reactivating.Store(true)
+	defer func() {
+		c.reactivating.Store(false)
+		if err := c.applyOutputSuppression(); err != nil {
+			c.log.LogAttrs(context.Background(), slog.LevelWarn, "reactivation: applying deferred output suppression failed", slog.Any("err", err))
+		}
+	}()
 
 	// Reset order state and resize framebuffer BEFORE capabilities exchange.
 	// During finalization, readDecryptedPDU dispatches fast-path order updates
@@ -6129,6 +6357,17 @@ func (c *Client) OnClipboardUpdate(fn func(hasText, hasImage, hasFiles bool)) {
 	c.cbMu.Unlock()
 }
 
+// RemoteClipboardFormats reports the formats in the server's last clipboard
+// format list: text, a picture, and files. It reports none before the server
+// announces a clipboard.
+func (c *Client) RemoteClipboardFormats() (hasText, hasImage, hasFiles bool) {
+	handler := c.clipHandler
+	if handler == nil {
+		return false, false, false
+	}
+	return handler.RemoteClipboardFormats()
+}
+
 // OnClipboardText sets the callback invoked when clipboard text data arrives
 // from the server (in response to RequestClipboard).
 func (c *Client) OnClipboardText(fn func(text string)) {
@@ -6244,6 +6483,23 @@ func (c *Client) SetClipboardFiles(paths []string) (ClipboardFileOffer, error) {
 		return ClipboardFileOffer{}, ErrNotConnected
 	}
 	return handler.SetLocalFiles(paths)
+}
+
+// ClipboardFileSource is one file or folder to offer when its contents are
+// not a path on this computer (see SetClipboardFileSources).
+type ClipboardFileSource = cliprdr.LocalFile
+
+// SetClipboardFileSources makes files whose contents Open supplies what this
+// side's clipboard holds, and tells the server, which pastes them when its
+// user does and reads each one through its Open then. Open is not called
+// before the server asks for the file. It fails when the server did not
+// negotiate file transfer.
+func (c *Client) SetClipboardFileSources(files []ClipboardFileSource) (ClipboardFileOffer, error) {
+	handler := c.clipHandler
+	if handler == nil {
+		return ClipboardFileOffer{}, ErrNotConnected
+	}
+	return handler.SetLocalFileSources(files)
 }
 
 // ClipboardFilesInForce reports whether the server negotiated file transfer.
@@ -6576,6 +6832,14 @@ func (c *Client) RefreshRect(x, y, width, height int) error {
 	if c.State() != StateConnected {
 		return ErrNotConnected
 	}
+	// A Demand Active can say the server does not accept Refresh Rect PDUs.
+	// Nor may one be sent while the server is reactivating the session: after
+	// Deactivate All, Windows servers reset their graphics pipeline and fail
+	// it with 0x112F if a legacy Refresh Rect arrives before the new activation
+	// has finished; they repaint the desktop on their own.
+	if c.refreshRectUnsupported.Load() || c.reactivating.Load() {
+		return nil
+	}
 	// RefreshRect coordinates are inclusive: a w×h rect at (x,y) spans
 	// (x,y)..(x+w-1,y+h-1). A zero/negative size underflows x+width-1 to 0xFFFF,
 	// turning an "empty" request (e.g. the keepalive's RefreshRect(0,0,0,0)) into a
@@ -6790,7 +7054,31 @@ func (c *Client) SetOutputSuppressed(suppressed bool) error {
 	if c.State() != StateConnected {
 		return ErrNotConnected
 	}
-	if suppressed {
+	c.outputWanted.Store(suppressed)
+	return c.applyOutputSuppression()
+}
+
+// applyOutputSuppression tells the server whenever the requested suppression
+// differs from what it was last told. A reactivating session waits until the
+// new activation completes, and a server that does not accept Suppress Output
+// PDUs (Demand Active General Capability Set) is never sent one.
+func (c *Client) applyOutputSuppression() error {
+	c.outputSyncMu.Lock()
+	defer c.outputSyncMu.Unlock()
+	if c.State() != StateConnected || c.reactivating.Load() {
+		return nil
+	}
+	wanted := c.outputWanted.Load()
+	if wanted == c.outputSuppressed.Load() {
+		return nil
+	}
+	if c.suppressOutputUnsupported.Load() {
+		if !wanted {
+			c.outputSuppressed.Store(false)
+		}
+		return nil
+	}
+	if wanted {
 		if err := c.sendDataPDU(pdu.PDUType2SuppressOutput, pdu.EncodeSuppressOutput(false, 0, 0, 0, 0)); err != nil {
 			return err
 		}
@@ -6805,10 +7093,7 @@ func (c *Client) SetOutputSuppressed(suppressed bool) error {
 		return err
 	}
 	c.outputSuppressed.Store(false)
-	if err := c.RefreshRect(0, 0, w, h); err != nil {
-		return err
-	}
-	return nil
+	return c.RefreshRect(0, 0, w, h)
 }
 
 type ClipboardOfferStatus = cliprdr.OfferStatus

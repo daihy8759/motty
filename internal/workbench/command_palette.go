@@ -264,13 +264,11 @@ func (state *State) rebuildCommandPalette() {
 			entry.searchOnly = true
 		}
 	}
-	if state.deck.ActiveWorkspace() != 0 {
-		if full {
-			palette.add(messages.HostsPanel.Toggle, hitHostsPanel)
-		}
-		if !state.elevated {
-			palette.add(messages.AIPanel.Toggle, hitAIToggle)
-		}
+	if state.hostsPanelRevealable() && full {
+		palette.add(messages.HostsPanel.Toggle, hitHostsPanel)
+	}
+	if state.deck.ActiveWorkspace() != 0 && !state.elevated {
+		palette.add(messages.AIPanel.Toggle, hitAIToggle)
 	}
 	if _, ok := state.sessionByIDPointer(state.activeSessionID); ok {
 		palette.add(messages.PanePrevious, hitPanePrevious)
@@ -299,8 +297,8 @@ func (state *State) rebuildCommandPalette() {
 			}
 		}
 		if session, _ := state.sessionByIDPointer(state.activeSessionID); session != nil && full && state.remoteToolsOffered(session) {
-			palette.add(messages.Tools.RemoteContainersMenu, hitContainerToolsOpen)
-			palette.add(messages.Tools.RemoteProcessesMenu, hitProcessToolsOpen)
+			palette.add(messages.Tools.RemoteContainersMenu, hitContainerToolsOpenOnly)
+			palette.add(messages.Tools.RemoteProcessesMenu, hitProcessToolsOpenOnly)
 		}
 		palette.add(messages.History.Title, hitHistoryOpen)
 		palette.add(messages.Completion.Title, hitCompletionOpen)
@@ -616,9 +614,16 @@ func (state *State) prefillHostDialogFromConnection(parsed connection) {
 	// text left out; either way it is what such a connection would use.
 	editor.port = text.Editor{}
 	editor.port.Insert(strconv.Itoa(int(parsed.port)))
-	editor.viaSSH = parsed.viaSSH
+	editor.viaSSH, editor.ftpMode = parsed.viaSSH, parsed.ftpMode
 	if parsed.alternateShell != "" {
 		editor.alternateShell.Insert(parsed.alternateShell)
+	}
+	if parsed.desktopSize != (desktopSize{}) {
+		editor.resolution = desktopSizeChoice(parsed.desktopSize)
+		editor.resolutionCustom = text.Editor{}
+		if editor.resolution == customDesktopSize {
+			editor.resolutionCustom.Insert(parsed.desktopSize.String())
+		}
 	}
 }
 

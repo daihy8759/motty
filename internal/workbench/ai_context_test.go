@@ -72,7 +72,7 @@ func TestAIContextPillOpensTheCardWithoutPackageLimits(t *testing.T) {
 	withModel(t, state)
 	state.setLanguage(i18n.English)
 	state.ai.modelName = "gpt-4o"
-	state.ai.open = true
+	state.setAIPanelOpen(true)
 	state.ai.contextTokens = 30_000
 	state.ai.contextParts = contextsize.Parts{System: 10_000, Messages: 18_000, Tools: 2_000}
 	state.ai.totalUsage = llm.Usage{InputTokens: 304_000, OutputTokens: 1_021, CacheReadTokens: 252_000}
@@ -120,7 +120,7 @@ func TestAIContextChipStaysInsideTheMessageBox(t *testing.T) {
 	for _, width := range []float32{300, 380, 400, 420, 600} {
 		state, _ := panelState(t, nil)
 		withModel(t, state)
-		state.ai.open = true
+		state.setAIPanelOpen(true)
 		state.ai.mode = agent.ModeAgent
 		state.ai.panelWidth = width
 		canvas, _ := paintAt(state, panelWide)
@@ -141,7 +141,7 @@ func TestAIContextChipShowsTheWindowBeforeAnythingIsSent(t *testing.T) {
 	state, _ := panelState(t, nil)
 	withModel(t, state)
 	state.setLanguage(i18n.English)
-	state.ai.open = true
+	state.setAIPanelOpen(true)
 	state.ai.modelName = "gpt-4o"
 	canvas, texts := paintAt(state, panelWide)
 	if !hasText(texts, "0 / 128K") {
@@ -171,7 +171,7 @@ func TestAIContextPrefersTheWindowTheProviderReported(t *testing.T) {
 	state, _ := panelState(t, nil)
 	withModel(t, state)
 	state.setLanguage(i18n.English)
-	state.ai.open = true
+	state.setAIPanelOpen(true)
 	state.ai.modelName = "gpt-x" // the static table knows no window for it
 	run := &aiRun{cancel: func() {}, open: -1, providerID: "p", model: "gpt-x", stats: aiRunStats{startedAt: 1 * time.Second}}
 	state.ai.run = run
@@ -206,7 +206,7 @@ func TestAIContextChipPaintsAHorizontalBar(t *testing.T) {
 	state, _ := panelState(t, nil)
 	withModel(t, state)
 	state.setLanguage(i18n.English)
-	state.ai.open = true
+	state.setAIPanelOpen(true)
 	state.ai.modelName = "gpt-4o"
 	state.ai.contextTokens = 64_000
 	canvas, _ := paintAt(state, panelWide)

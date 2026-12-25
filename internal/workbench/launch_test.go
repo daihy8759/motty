@@ -289,7 +289,7 @@ func openGeneralSettings(state *State) {
 
 func openAboutSettings(state *State) {
 	state.activeSection = sectionSettings
-	state.settingsCategory = settingsAbout
+	state.settingsCategory = settingsUpdates
 }
 
 func waitUpdate(t *testing.T, state *State, done func() bool) {

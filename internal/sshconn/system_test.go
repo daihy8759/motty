@@ -116,8 +116,8 @@ func TestStandardImplementation(t *testing.T) {
 		"SSH-2.0-Cisco-1.25":                     false,
 		"":                                       false,
 	} {
-		if got := standardImplementation(banner); got != want {
-			t.Errorf("standardImplementation(%q) = %v, want %v", banner, got, want)
+		if got := StandardImplementation(banner); got != want {
+			t.Errorf("StandardImplementation(%q) = %v, want %v", banner, got, want)
 		}
 	}
 }

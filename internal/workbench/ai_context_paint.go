@@ -31,16 +31,13 @@ func (state *State) declareAIContextChip() ui.Box {
 	if canvas != nil && (canvas.Pressed() == hitAIContext || canvas.Hovered() == hitAIContext) || panel.contextOpen {
 		fill = pal.surfaceHot
 	}
-	// A narrow box takes it out of the bar's width, never out of the counts:
-	// the chip is never narrower than its text.
-	minWidth := float32(2*9 + 6)
-	if canvas != nil {
-		minWidth += canvas.TextWidthWeight(label, metrics.FontSizeS, gfx.WeightMedium)
-	}
+	// The bar keeps its full width in the single-row composer; when the row is
+	// tight the counts ellipsize instead of squeezing the indicator away.
+	minWidth := float32(2*9 + 6 + aiContextBarWidth + 6)
 	chip := ui.Row().Height(aiSendSize-4).PadX(9).Gap(6).Shrink(1).MinWidth(minWidth).Items(ui.Center).Background(fill).Radius((aiSendSize-4)/2).
 		HitWith(hitAIContext, fmt.Sprintf(m.ContextPillFmt, label), gfx.HitOptions{Role: gfx.RoleButton, Expanded: panel.contextOpen, Hint: m.ContextHint}).Children(func() {
-		ui.Slot().Size(aiContextBarWidth, aiContextBarHeight).Shrink(1).MinWidth(0).Draw(func(d *ui.DrawContext) { state.paintAIContextBar(d, view.ratio) })
-		ui.Text(label).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(pal.muted).Ellipsis().Shrink(0)
+		ui.Slot().Size(aiContextBarWidth, aiContextBarHeight).Shrink(0).Draw(func(d *ui.DrawContext) { state.paintAIContextBar(d, view.ratio) })
+		ui.Text(label).FontSize(metrics.FontSizeS).Weight(gfx.WeightMedium).Color(pal.muted).Ellipsis().EllipsisTooltip(true).Shrink(1).MinWidth(0)
 	})
 	if panel.contextOpen {
 		state.declareAIContextPopover(chip)

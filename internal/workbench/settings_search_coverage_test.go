@@ -1,6 +1,7 @@
 package workbench
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"motty/internal/ai/llm"
+	"motty/internal/ai/routing"
 	"motty/internal/ai/store"
 	"motty/internal/i18n"
 	"motty/internal/sshconn"
@@ -410,6 +412,84 @@ func TestSettingsSearchFindsTheAssistantRowsOfARestoredPage(t *testing.T) {
 	t.Fatalf("%q found %d results on a restored page, none of them the assistant's", query, state.settings.count)
 }
 
+// TestSettingsSearchRebuildsRouteRowsWhenRoutesLoad searches before the routing
+// policy has been read from the store, then loads it: the cached results must
+// refresh and pick up the routing rows and the rows they depend on.
+func TestSettingsSearchRebuildsRouteRowsWhenRoutesLoad(t *testing.T) {
+	options := testOptions(t)
+	options.AIStorePath = filepath.Join(t.TempDir(), "ai.db")
+	options.AIProvider = func(store.Provider) llm.Provider { return quietModel{} }
+	state := newTestState(t, options)
+	t.Cleanup(state.Close)
+	db, err := state.aiStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := routing.Default()
+	policy.Cool, policy.Probe = true, false
+	raw, err := json.Marshal(routeData{Policy: policy})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetSetting(routeKey, string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	state.ai.routes.loaded = false
+	state.ai.routes.raw = ""
+	state.Click(hitSettings)
+	size := gfx.Size{Width: 1200, Height: 700}
+	var canvas gfx.Canvas
+	state.Paint(&canvas, size)
+	typeInto(state, hitSettingsSearch, state.noteText("Cooldown", "启用故障冷却"))
+	canvas.Reset()
+	state.Paint(&canvas, size)
+	hasEntry := func(anchor string) bool {
+		for index := range state.settings.count {
+			if entry := state.settings.results[index]; entry.category == settingsAssistant && entry.tab == settingsTabAIRoutes && entry.anchor == anchor {
+				return true
+			}
+		}
+		return false
+	}
+	if state.ai.routes.loaded || state.settings.count != 0 || hasEntry(state.noteText("Cooldown", "启用故障冷却")) {
+		t.Fatalf("before routes load: loaded=%t count=%d", state.ai.routes.loaded, state.settings.count)
+	}
+
+	state.loadRoutes()
+	noteText := state.noteText
+	if !state.settingsSearching() {
+		t.Fatal("search closed while refreshing the route rows")
+	}
+	for _, anchor := range []string{noteText("Cooldown", "启用故障冷却"), noteText("Cooldown (min)", "冷却时间（分钟）")} {
+		if !hasEntry(anchor) {
+			t.Errorf("after routes load without typing again, search misses %q", anchor)
+		}
+	}
+	if hasEntry(noteText("Interval (min)", "探测间隔（分钟）")) {
+		t.Fatalf("search offers %q while probes are off", noteText("Interval (min)", "探测间隔（分钟）"))
+	}
+
+	policy.Probe = true
+	raw, err = json.Marshal(routeData{Policy: policy})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetSetting(routeKey, string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	state.loadRoutes()
+	canvas.Reset()
+	state.Paint(&canvas, size)
+
+	state.clearSettingsSearch()
+	typeInto(state, hitSettingsSearch, noteText("Interval (min)", "探测间隔（分钟）"))
+	canvas.Reset()
+	state.Paint(&canvas, size)
+	if !hasEntry(noteText("Interval (min)", "探测间隔（分钟）")) {
+		t.Fatalf("search misses %q with probes on", noteText("Interval (min)", "探测间隔（分钟）"))
+	}
+}
+
 func TestSettingsSearchLoadsAssistantOnlyWhileNeeded(t *testing.T) {
 	state := restoredAssistantState(t, settingsShortcuts)
 	size := gfx.Size{Width: 1200, Height: 700}
@@ -607,6 +687,7 @@ func TestSettingsSearchFollowsTheChosenProvider(t *testing.T) {
 		{ID: "cli", Name: "Codex", Kind: store.KindCodexCLI, Enabled: true},
 		{ID: "web", Name: "Work", Kind: store.KindOpenAI, Enabled: true},
 		{ID: "claude", Name: "Claude", Kind: store.KindClaudeCLI, Enabled: true},
+		{ID: "kiro", Name: "Kiro", Kind: store.KindKiroCLI, Enabled: true},
 	} {
 		if err := db.SaveProvider(provider); err != nil {
 			t.Fatal(err)
@@ -637,12 +718,16 @@ func TestSettingsSearchFollowsTheChosenProvider(t *testing.T) {
 	if signIn() {
 		t.Fatal("a sign-in row is still found after choosing a provider without one")
 	}
-	// Only Codex signs in with a device code.
+	// Codex and Kiro sign in with a device code.
 	state.clearSettingsSearch()
 	typeInto(state, hitSettingsSearch, ai.CLIAuthDevice)
 	state.ai.cfg.selected = "cli"
 	if !signIn() {
 		t.Fatal("the device-code words do not find Codex's sign-in row")
+	}
+	state.ai.cfg.selected = "kiro"
+	if !signIn() {
+		t.Fatal("the device-code words do not find Kiro's sign-in row")
 	}
 	state.ai.cfg.selected = "claude"
 	if signIn() {

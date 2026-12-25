@@ -1,6 +1,8 @@
 package workbench
 
 import (
+	"context"
+	"fmt"
 	"math"
 	"testing"
 	"time"
@@ -563,6 +565,59 @@ func TestSettingsApplyScrollbackToExistingTerminalsAndReliabilityToNewConnection
 	if config.DialTimeout != 30*time.Second || config.KeepAlive.Interval != 60*time.Second || config.KeepAlive.CountMax == nil || *config.KeepAlive.CountMax != 3 {
 		t.Fatalf("connection reliability config = %+v", config)
 	}
+	if opened := state.sessions[len(state.sessions)-1]; opened.term.screen.ScrollbackLimit() != 100000 {
+		t.Fatalf("new terminal scrollback max = %d, want 100000", opened.term.screen.ScrollbackLimit())
+	}
+}
+
+func TestUnlimitedScrollbackAppliesToOpenAndNewTerminalsAndPersists(t *testing.T) {
+	_, options := newWorld(t)
+	state := newTestState(t, options)
+	terminal := newTerminalWithScrollback(20, 2, 40)
+	for index := 0; index < 600; index++ {
+		terminal.screen.Write([]byte(fmt.Sprintf("line-%04d\r\n", index)))
+	}
+	if got := terminal.screen.Scrollback(); got != 40 {
+		t.Fatalf("bounded scrollback = %d, want 40", got)
+	}
+	state.sessions = append(state.sessions, Session{ID: 1, term: terminal})
+	state.Click(hitSettings)
+	state.selectSettingsCategory(settingsTerminal)
+	state.selectSettingsTab(settingsTabTerminalDisplay)
+	state.Click(hitSettingsScrollbackUnlimited)
+	if !state.terminalScrollbackUnlimited || terminal.screen.ScrollbackLimit() != terminalScrollbackUnlimited {
+		t.Fatalf("unlimited setting not applied: setting=%v limit=%d", state.terminalScrollbackUnlimited, terminal.screen.ScrollbackLimit())
+	}
+	count := state.terminalScrollback
+	state.Click(hitSettingsScrollbackPlus)
+	if state.terminalScrollback != count {
+		t.Fatalf("stepper changed the stored count while unlimited: %d, want %d", state.terminalScrollback, count)
+	}
+	for index := 600; index < 700; index++ {
+		terminal.screen.Write([]byte(fmt.Sprintf("line-%04d\r\n", index)))
+	}
+	if got := terminal.screen.Scrollback(); got != 140 {
+		t.Fatalf("unlimited scrollback = %d, want 140", got)
+	}
+	if matches, _ := terminal.screen.Search(nil, "line-0699", 1); len(matches) != 1 {
+		t.Fatalf("newest line missing from unlimited history: %+v", matches)
+	}
+	state.activeSection = sectionHosts
+	openHost(state)
+	if opened := state.sessions[len(state.sessions)-1]; opened.term.screen.ScrollbackLimit() != terminalScrollbackUnlimited {
+		t.Fatalf("new terminal scrollback max = %d, want unlimited", opened.term.screen.ScrollbackLimit())
+	}
+	state.save()
+	reopened := newTestState(t, options)
+	if !reopened.terminalScrollbackUnlimited || reopened.terminalScrollback != count || reopened.effectiveTerminalScrollback() != terminalScrollbackUnlimited {
+		t.Fatalf("restored scrollback = %d unlimited=%v effective=%d", reopened.terminalScrollback, reopened.terminalScrollbackUnlimited, reopened.effectiveTerminalScrollback())
+	}
+	resetTerminal := newTerminalWithScrollback(20, 2, terminalScrollbackUnlimited)
+	reopened.sessions = append(reopened.sessions, Session{ID: 1, term: resetTerminal})
+	reopened.restoreSettingsDefaults(settingsTerminal, settingsTabTerminalDisplay)
+	if reopened.terminalScrollbackUnlimited || resetTerminal.screen.ScrollbackLimit() != count {
+		t.Fatalf("defaults did not restore bounded scrollback: unlimited=%v limit=%d", reopened.terminalScrollbackUnlimited, resetTerminal.screen.ScrollbackLimit())
+	}
 }
 
 func TestSettingsChoicesHaveRovingKeyboardFocus(t *testing.T) {
@@ -984,13 +1039,13 @@ func settingsTabStripHit(state *State, hit gfx.Hit) bool {
 func TestSettingsNavListsTheCategoriesInGroupsWithAboutAtTheFoot(t *testing.T) {
 	state := newTestState(t, testOptions(t))
 	state.Click(hitSettings)
-	size := gfx.Size{Width: 1000, Height: 640}
+	size := gfx.Size{Width: 1000, Height: 760}
 	var canvas gfx.Canvas
 	state.Paint(&canvas, size)
 
 	want := []settingsCategory{settingsGeneral, settingsAppearance, settingsShortcuts,
 		settingsTerminal, settingsConnection, settingsFiles,
-		settingsAssistant, settingsMCP, settingsSecurity, settingsBackup, settingsAbout}
+		settingsAssistant, settingsMCP, settingsSecurity, settingsBackup, settingsUpdates, settingsAbout}
 	var tops []float32
 	for _, category := range want {
 		hit, ok := hitByID(&canvas, hitSettingsCategoryList.At(int(category)))
@@ -1004,7 +1059,7 @@ func TestSettingsNavListsTheCategoriesInGroupsWithAboutAtTheFoot(t *testing.T) {
 	}
 	// A group ends with a wider step than an entry's: the line between them.
 	step := settingsNavEntryHeight + settingsNavEntryGap
-	for index := 1; index < 10; index++ {
+	for index := 1; index < len(want)-1; index++ {
 		gap := tops[index] - tops[index-1]
 		parted := index == 3 || index == 6 || index == 8
 		if parted != (gap > step+1) {
@@ -1031,7 +1086,7 @@ func TestSettingsNavListsTheCategoriesInGroupsWithAboutAtTheFoot(t *testing.T) {
 	}
 }
 
-func TestSettingsNavAboutShowsTheIconInItsColorAndANewVersion(t *testing.T) {
+func TestSettingsNavAboutShowsTheIconInItsColorAndUpdatesShowTheTag(t *testing.T) {
 	state := newTestState(t, testOptions(t))
 	state.setIconColor(iconViolet)
 	state.Click(hitSettings)
@@ -1044,9 +1099,13 @@ func TestSettingsNavAboutShowsTheIconInItsColorAndANewVersion(t *testing.T) {
 	if !contains(texts, state.messages.About.NewVersion) {
 		t.Fatalf("no new-version tag while an update is out: %q", texts)
 	}
+	updates, _ := hitByID(canvas, hitSettingsCategoryList.At(int(settingsUpdates)))
+	if updates.Hint != state.messages.About.NewVersion {
+		t.Fatalf("Updates's hint = %q, want the tag", updates.Hint)
+	}
 	about, _ := hitByID(canvas, hitSettingsCategoryList.At(int(settingsAbout)))
-	if about.Hint != state.messages.About.NewVersion {
-		t.Fatalf("About's hint = %q, want the tag", about.Hint)
+	if about.Hint != "" {
+		t.Fatalf("About's hint = %q, want none; updates are on their own page", about.Hint)
 	}
 	icon := iconViolet.previewBitmap().ID
 	drawn := false
@@ -1216,9 +1275,9 @@ func TestSettingsNavEntriesScrolledUnderTheFootTakeNoPress(t *testing.T) {
 	}
 }
 
-func TestSettingsNavKeepsRoomForAboutsNameBesideTheTag(t *testing.T) {
+func TestSettingsNavKeepsRoomForUpdatesNameBesideTheTag(t *testing.T) {
 	// In a real window wide enough for the column's full width, at either
-	// scale, the tag's words show beside About's name in every language.
+	// scale, the tag's words show beside Updates's name in every language.
 	for _, language := range []i18n.Language{i18n.English, i18n.Chinese, i18n.TraditionalChinese} {
 		for _, scale := range []float64{1, 2} {
 			for _, width := range []int{1100, 1280, 1600, 2400} {
@@ -1235,25 +1294,28 @@ func TestSettingsNavKeepsRoomForAboutsNameBesideTheTag(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				if err := view.Settle(50*time.Millisecond, time.Second); err != nil {
+					t.Fatal(err)
+				}
 				// What is drawn, after clipping: a tag pushed out of the entry
 				// would still be among the painted texts.
 				labels := view.Snapshot().Labels
 				view.Close()
 				name, tag := false, false
 				for _, label := range labels {
-					name = name || label.Value == state.messages.About.Title
+					name = name || label.Value == state.messages.Tools.CatUpdates
 					tag = tag || label.Value == state.messages.About.NewVersion
 				}
 				if !name || !tag {
-					t.Errorf("%v, %dpx at %vx: About's name shown %v, the tag's words shown %v", language, width, scale, name, tag)
+					t.Errorf("%v, %dpx at %vx: Updates's name shown %v, the tag's words shown %v", language, width, scale, name, tag)
 				}
 			}
 		}
 	}
 
 	// A column too narrow for the words shows a dot instead. Under the pointer
-	// it is About, whose hint names the tag in the window's tooltip, and a
-	// press on it opens About; About's name stays whole.
+	// it is Updates, whose hint names the tag in the window's tooltip, and a
+	// press on it opens Updates; Updates's name stays whole.
 	state := newTestState(t, testOptions(t))
 	state.setLanguage(i18n.English)
 	state.update.release.Version, state.update.available = "9.9.9", true
@@ -1268,6 +1330,9 @@ func TestSettingsNavKeepsRoomForAboutsNameBesideTheTag(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer view.Close()
+	if err := view.Settle(50*time.Millisecond, time.Second); err != nil {
+		t.Fatal(err)
+	}
 	labels := func() []string {
 		var values []string
 		for _, label := range view.Snapshot().Labels {
@@ -1275,12 +1340,12 @@ func TestSettingsNavKeepsRoomForAboutsNameBesideTheTag(t *testing.T) {
 		}
 		return values
 	}
-	if words := labels(); contains(words, state.messages.About.NewVersion) || !contains(words, state.messages.About.Title) {
+	if words := labels(); contains(words, state.messages.About.NewVersion) || !contains(words, state.messages.Tools.CatUpdates) {
 		t.Fatalf("the narrow column draws %q", words)
 	}
-	about, ok := hitByIDSnapshot(view.Snapshot().Hits, hitSettingsCategoryList.At(int(settingsAbout)))
-	if !ok || about.Hint != state.messages.About.NewVersion {
-		t.Fatalf("About (found %v) has the hint %q", ok, about.Hint)
+	updates, ok := hitByIDSnapshot(view.Snapshot().Hits, hitSettingsCategoryList.At(int(settingsUpdates)))
+	if !ok || updates.Hint != state.messages.About.NewVersion {
+		t.Fatalf("Updates (found %v) has the hint %q", ok, updates.Hint)
 	}
 	var dot app.Primitive
 	for _, fill := range view.Snapshot().Primitives {
@@ -1304,7 +1369,7 @@ func TestSettingsNavKeepsRoomForAboutsNameBesideTheTag(t *testing.T) {
 	if err := view.Driver().Click(x, y); err != nil {
 		t.Fatal(err)
 	}
-	if state.settingsCategory != settingsAbout {
+	if state.settingsCategory != settingsUpdates {
 		t.Fatalf("a press on the dot opened category %d", state.settingsCategory)
 	}
 }
@@ -1512,5 +1577,94 @@ func TestSettingsLongDescriptionGrowsWithInterfaceText(t *testing.T) {
 			t.Fatalf("size %d: description %v, next setting %v", size, lines, next)
 		}
 		previous = step
+	}
+}
+
+func TestZoomResetReturnsToConfiguredTerminalFontSize(t *testing.T) {
+	_, options := newWorld(t)
+	state := newTestState(t, options)
+	state.Click(hitSettings)
+	state.selectSettingsCategory(settingsTerminal)
+	state.selectSettingsTab(settingsTabTerminalDisplay)
+	for range 7 {
+		state.Click(hitSettingsFontSizeUp)
+	}
+	if state.terminalFontSize != 20 {
+		t.Fatalf("configured terminal font size = %v, want 20", state.terminalFontSize)
+	}
+	state.zoomTerminal(2, false)
+	if state.terminalFontSize != 22 {
+		t.Fatalf("zoomed terminal font size = %v, want 22", state.terminalFontSize)
+	}
+	state.zoomTerminal(0, true)
+	if state.terminalFontSize != 20 || state.fontSizeLabel() != "20 pt" {
+		t.Fatalf("reset terminal font size = %v (%q), want the configured 20 pt", state.terminalFontSize, state.fontSizeLabel())
+	}
+	state.zoomTerminal(2, false)
+	state.save()
+	restarted := newTestState(t, options)
+	restarted.zoomTerminal(0, true)
+	if restarted.terminalFontSize != 20 {
+		t.Fatalf("reset after restart = %v, want the configured 20", restarted.terminalFontSize)
+	}
+}
+
+func TestTerminalFontSizeBaseStaysInSyncAcrossSettingsPaths(t *testing.T) {
+	_, options := newWorld(t)
+	state := newTestState(t, options)
+	state.Click(hitSettings)
+	state.selectSettingsCategory(settingsTerminal)
+	state.selectSettingsTab(settingsTabTerminalDisplay)
+	for range 7 {
+		state.Click(hitSettingsFontSizeUp)
+	}
+	if state.terminalFontSizeBase != 20 || state.terminalFontSize != 20 {
+		t.Fatalf("configured size = %v / %v, want 20 / 20", state.terminalFontSizeBase, state.terminalFontSize)
+	}
+	// A zoom changes the running size only; the settings row keeps showing the
+	// configured size that Ctrl+0 returns to.
+	state.zoomTerminal(2, false)
+	if state.terminalFontSize != 22 || state.fontSizeLabel() != "20 pt" {
+		t.Fatalf("zoomed size = %v (%q), want 22 with the row still at 20 pt", state.terminalFontSize, state.fontSizeLabel())
+	}
+	// The stepper edits the configured size, not the temporary zoom.
+	state.Click(hitSettingsFontSizeDown)
+	if state.terminalFontSizeBase != 19 || state.terminalFontSize != 19 || state.fontSizeLabel() != "19 pt" {
+		t.Fatalf("after stepper: base=%v current=%v label=%q, want 19 / 19 / 19 pt", state.terminalFontSizeBase, state.terminalFontSize, state.fontSizeLabel())
+	}
+	// Restoring the page's defaults drops the configured size too, so Ctrl+0
+	// returns to the built-in default instead of the old configured size.
+	state.restoreSettingsDefaults(settingsTerminal, settingsTabTerminalDisplay)
+	if state.terminalFontSizeBase != terminalFontSizeDefault || state.terminalFontSize != terminalFontSizeDefault {
+		t.Fatalf("after restore defaults: base=%v current=%v, want %v", state.terminalFontSizeBase, state.terminalFontSize, terminalFontSizeDefault)
+	}
+	state.zoomTerminal(2, false)
+	state.zoomTerminal(0, true)
+	if state.terminalFontSize != terminalFontSizeDefault {
+		t.Fatalf("Ctrl+0 after restore defaults = %v, want %v", state.terminalFontSize, terminalFontSizeDefault)
+	}
+	// A write through the AI settings tool sets the configured size as well.
+	var row aiPreference
+	for _, item := range publicPreferences(state, &state.pristine, false, state.ai.settings) {
+		if item.id == "terminal_font_size" {
+			row = item
+			break
+		}
+	}
+	if row.id == "" {
+		t.Fatal("missing terminal_font_size preference")
+	}
+	apply, err := preparePreference(state, row, float64(18), context.Background())
+	if err != nil || apply == nil {
+		t.Fatalf("prepare terminal_font_size: apply=%t err=%v", apply != nil, err)
+	}
+	apply()
+	if state.terminalFontSizeBase != 18 || state.terminalFontSize != 18 {
+		t.Fatalf("after AI write: base=%v current=%v, want 18 / 18", state.terminalFontSizeBase, state.terminalFontSize)
+	}
+	state.zoomTerminal(2, false)
+	state.zoomTerminal(0, true)
+	if state.terminalFontSize != 18 {
+		t.Fatalf("Ctrl+0 after AI write = %v, want 18", state.terminalFontSize)
 	}
 }

@@ -521,8 +521,8 @@ func TestHostFormLayoutSectionsDoNotOverlap(t *testing.T) {
 					name string
 					id   gfx.ID
 				}{
-					{"WSL directory", hitDialogWSLDirectory},
-					{"WSL command", hitDialogWSLCommand},
+					{"WSL directory", hitDialogStartupDirectory},
+					{"WSL command", hitDialogStartupCommand},
 					{"WSL graphics", hitDialogWSLGraphics},
 					{"WSL no history", hitDialogNoHistory},
 					{"WSL auto record", hitDialogAutoRecord},

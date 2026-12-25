@@ -1,6 +1,7 @@
 package sshconn
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -97,9 +98,10 @@ func (config ShellConfig) Size() termsize.Size {
 // Write and Resize never block on the network, so a window thread may call
 // them.
 type Shell struct {
-	session *ssh.Session
-	notify  func()
-	done    chan struct{}
+	session   *ssh.Session
+	transport *Conn
+	notify    func()
+	done      chan struct{}
 
 	output outputBuffer
 	input  inputQueue
@@ -188,16 +190,21 @@ func (conn *Conn) OpenShellContext(ctx context.Context, config ShellConfig) (*Sh
 	}
 	// A gateway with its own menu may end the connection on an env request it
 	// does not implement, before the shell ever starts, so only a standard
-	// implementation is asked by default. Servers usually accept LANG; without a UTF-8
-	// locale the shell would mangle multibyte input, which the charset handling
-	// then reports, but staying connected comes first. A refusal is harmless.
+	// implementation is asked by default, and only when the host has not been
+	// confined to the interactive session. When the local environment names a
+	// UTF-8 locale it is forwarded via LANG; otherwise LANG is omitted so the
+	// server keeps its own configured locale instead of falling back to an
+	// uninstalled en_US.UTF-8 (which causes programs such as Java to drop to
+	// ASCII). A refusal is harmless.
 	_, localeConfigured := config.SetEnv["LANG"]
 	if !localeConfigured && !config.SkipUTF8Locale &&
-		(conn.config.SendLocale || !conn.commandSessionsDisabled() && standardImplementation(conn.Status().ServerVersion)) {
-		err := conn.optionalShellRequest(func() error { return session.Setenv("LANG", utf8Locale()) })
-		if transportGone(err) {
-			session.Close()
-			return nil, fmt.Errorf("set locale: %w", err)
+		(conn.config.SendLocale || !conn.commandSessionsDisabled() && StandardImplementation(conn.Status().ServerVersion)) {
+		if locale := utf8Locale(); locale != "" {
+			err := conn.optionalShellRequest(func() error { return session.Setenv("LANG", locale) })
+			if transportGone(err) {
+				session.Close()
+				return nil, fmt.Errorf("set locale: %w", err)
+			}
 		}
 	}
 	// COLORTERM is how a program learns this terminal draws 24-bit color:
@@ -207,7 +214,7 @@ func (conn *Conn) OpenShellContext(ctx context.Context, config ShellConfig) (*Sh
 	// says which terminal this is: a program that reaches the desktop only
 	// through the terminal, such as a multiplexer forwarding a notification,
 	// has to tell one terminal from another.
-	if !conn.commandSessionsDisabled() && standardImplementation(conn.Status().ServerVersion) {
+	if !conn.commandSessionsDisabled() && StandardImplementation(conn.Status().ServerVersion) {
 		setDefault := func(name, value string) {
 			if _, configured := config.SetEnv[name]; !configured {
 				_ = session.Setenv(name, value)
@@ -216,6 +223,10 @@ func (conn *Conn) OpenShellContext(ctx context.Context, config ShellConfig) (*Sh
 		setDefault("COLORTERM", "truecolor")
 		setDefault("TERM_PROGRAM", buildinfo.TerminalProgram)
 		setDefault("TERM_PROGRAM_VERSION", buildinfo.Version)
+		// FORCE_HYPERLINK is how a program that does not know this terminal
+		// yet, such as a coding agent using supports-hyperlinks, learns that
+		// it writes OSC 8 links the terminal can open.
+		setDefault("FORCE_HYPERLINK", "1")
 	}
 	// Explicit assignments also apply to gateways. A server may decline an
 	// individual name through AcceptEnv and still offer a usable shell.
@@ -235,7 +246,7 @@ func (conn *Conn) OpenShellContext(ctx context.Context, config ShellConfig) (*Sh
 		session.Close()
 		return nil, fmt.Errorf("request pty: %w", shellStartError(err))
 	}
-	shell := &Shell{session: session, notify: config.Notify, done: make(chan struct{}), kind: kind}
+	shell := &Shell{session: session, transport: conn.transport(), notify: config.Notify, done: make(chan struct{}), kind: kind}
 	if config.X11 != nil {
 		shell.x11, shell.x11Err = conn.requestX11(session, *config.X11, config.X11Builtin)
 	}
@@ -310,7 +321,7 @@ func utf8Locale() string {
 			return value
 		}
 	}
-	return "en_US.UTF-8"
+	return ""
 }
 
 func (shell *Shell) wake() {
@@ -381,7 +392,11 @@ func (shell *Shell) Write(p []byte) bool {
 	if len(p) == 0 {
 		return true
 	}
-	return shell.input.put(inputItem{data: append([]byte(nil), p...)})
+	ok := shell.input.put(inputItem{data: append([]byte(nil), p...)})
+	if ok && shell.transport != nil && bytes.ContainsAny(p, "\r\n") {
+		shell.transport.shellInputGen.Add(1)
+	}
+	return ok
 }
 
 // Resize tells the remote pty the new terminal size: the grid in cells and the
