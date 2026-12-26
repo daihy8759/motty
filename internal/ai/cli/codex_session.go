@@ -52,6 +52,7 @@ const (
 // codexSession is one thread of one app-server process.
 type codexSession struct {
 	threadID      string
+	serverName    string
 	model, effort string
 	cancel        context.CancelFunc
 	exited        chan struct{}
@@ -584,19 +585,63 @@ func codexRPCError(code int, message string) error {
 // still answer.
 var errCodexTransport = errors.New("cli: session_exited")
 
+// Codex publishes MCP tools under a per-server namespace (for example
+// mcp__motty_ab12) and routes a call without a namespace only to the default
+// functions namespace. Models and relays that omit the namespace field get
+// "unsupported call: terminal_exec" for every Motty tool. Codex's
+// non_prefixed_mcp_tool_names option can place a server named functions in
+// that default namespace, so both bare and namespaced calls resolve.
+const (
+	codexDefaultNamespaceServer = "functions"
+	codexNonPrefixedFeature     = "non_prefixed_mcp_tool_names"
+)
+
+// codexDefaultNamespace reports whether this Codex build can publish Motty's
+// tools in the default functions namespace. A user-defined server of the same
+// name keeps the isolated per-session server name, because config layers
+// merge that server's fields with the override.
+func codexDefaultNamespace(c command, foreign []string) bool {
+	if _, ok := c.features[codexNonPrefixedFeature]; !ok {
+		return false
+	}
+	for _, name := range foreign {
+		if name == codexDefaultNamespaceServer {
+			return false
+		}
+	}
+	return true
+}
+
+// codexMCPOverrides disables every inherited server and defines Motty's scoped
+// server. Root tables merge with user layers, so an explicit disabled entry
+// with a transport is required rather than assuming mcp_servers={} replaces
+// the lower table.
+func codexMCPOverrides(foreign []foreignServer, url, server string, names []string, defaultNamespace bool) []string {
+	entries := make([]string, 0, len(foreign)+1)
+	for _, inherited := range foreign {
+		if inherited.Name == "" || inherited.Name == server {
+			continue
+		}
+		entries = append(entries, inherited.codexDisabledOverride())
+	}
+	entries = append(entries, strconv.Quote(server)+"={url="+strconv.Quote(url)+`,bearer_token_env_var="MOTTY_CLI_TOKEN",required=true,default_tools_approval_mode="approve",enabled_tools=`+jsonString(names)+",tool_timeout_sec=900}")
+	overrides := append([]string{}, codexControls...)
+	if defaultNamespace {
+		overrides = append(overrides, `features.`+codexNonPrefixedFeature+`={enabled=true,server_names=["functions"]}`)
+	}
+	return append(overrides, "mcp_servers={"+strings.Join(entries, ",")+"}")
+}
+
 // startCodexSession launches one app-server process for dir and starts a thread
 // whose only MCP server is the scoped Motty endpoint.
 func startCodexSession(ctx context.Context, spec command, dir, endpoint, token string, listed []string, foreign []foreignServer, req llm.Request, effort string) (*codexSession, error) {
 	started := time.Now()
-	entries := make([]string, 0, len(foreign)+1)
-	for _, server := range foreign {
-		if server.Name == "" || server.Name == "motty" {
-			continue
-		}
-		entries = append(entries, server.codexDisabledOverride())
+	defaultNamespace := codexDefaultNamespace(spec, foreignNames(foreign))
+	serverName := "motty"
+	if defaultNamespace {
+		serverName = codexDefaultNamespaceServer
 	}
-	entries = append(entries, strconv.Quote("motty")+"={url="+strconv.Quote(endpoint)+`,bearer_token_env_var="MOTTY_CLI_TOKEN",required=true,default_tools_approval_mode="approve",enabled_tools=`+jsonString(listed)+",tool_timeout_sec=900}")
-	overrides := append(append([]string{}, codexControls...), "mcp_servers={"+strings.Join(entries, ",")+"}")
+	overrides := codexMCPOverrides(foreign, endpoint, serverName, listed, defaultNamespace)
 	args := withOverrides(append(append([]string{}, spec.args...), "app-server", "--listen", "stdio://"), overrides)
 
 	child, cancel := context.WithCancel(context.Background())
@@ -622,7 +667,8 @@ func startCodexSession(ctx context.Context, spec command, dir, endpoint, token s
 	}
 	log.Printf("motty: codex app-server process started in %s", time.Since(started).Round(time.Millisecond))
 	s := &codexSession{
-		model: req.Model, effort: effort, cancel: cancel,
+		serverName: serverName,
+		model:      req.Model, effort: effort, cancel: cancel,
 		exited: make(chan struct{}), stdin: stdin, pending: make(map[int]chan codexReply), stderr: stderr,
 	}
 	go s.readLoop(stdout)
@@ -750,7 +796,7 @@ func (s *codexSession) waitMCPReady(ctx context.Context) error {
 	defer tick.Stop()
 	for {
 		s.mu.Lock()
-		ready, failed := s.mcpReady["motty"], s.mcpErr["motty"]
+		ready, failed := s.mcpReady[s.serverName], s.mcpErr[s.serverName]
 		s.mu.Unlock()
 		if failed != "" {
 			return errors.New("cli: mcp_start_failed")

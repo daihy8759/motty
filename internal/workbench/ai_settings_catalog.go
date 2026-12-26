@@ -307,6 +307,7 @@ func publicPreferences(s *State, p *savedState, headless bool, live aiSettings) 
 		}
 	}
 	add("tab_number_keys", m.SettingsTabNumberKeys, s.tabNumberChoiceLabel(s.tabNumberChoice()), modifier, aiChoiceLabels(tabNumberChoices[:], s.tabNumberChoiceLabel))
+	addBool("tab_ip_suffix", m.SettingsTabIPSuffix, &s.tabIPSuffix, p.TabIPSuffix, false)
 	addBool("number_duplicate_tabs", m.SettingsNumberDuplicateTabs, &s.numberDuplicateTabs, p.NumberDuplicateTabs, false)
 	section = m.SettingsSecAlerts
 	addBool("terminal_bell", t.BellRow, &s.terminalBellOff, !p.TerminalBellOff, true)
@@ -491,5 +492,8 @@ func publicPreferences(s *State, p *savedState, headless bool, live aiSettings) 
 	section = ""
 	add("update_source", t.GeneralUpdateSource, s.settingsUpdateSourceLabel(s.update.source), s.settingsUpdateSourceLabel(update.ParseSource(p.UpdateSource)), aiChoiceLabels(settingsUpdateSourceChoices[:], s.settingsUpdateSourceLabel))
 	add("update_at_start", t.GeneralUpdateStartup, s.updateAtStart, p.UpdateCheck != "off")
+	if s.supportsInPlaceUpdate() {
+		addBool("update_auto_download", t.GeneralUpdateAutoDownload, &s.updateAutoDownload, p.UpdateAutoDownload, false)
+	}
 	return items
 }

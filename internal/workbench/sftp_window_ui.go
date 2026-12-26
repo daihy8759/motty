@@ -55,6 +55,7 @@ var (
 	hitSFTPWindowCloseConfirm    = tree.ID(sftpWindowHits, "close-confirm")
 	hitSFTPWindowExternalReplace = tree.ID(sftpWindowHits, "external-replace")
 	hitSFTPWindowExternalKeep    = tree.ID(sftpWindowHits, "external-keep")
+	hitSFTPWindowExternalReload  = tree.ID(sftpWindowHits, "external-reload")
 	hitSFTPWindowMenuDismiss     = tree.ID(sftpWindowHits, "menu-dismiss")
 	hitSFTPWindowMenuCopy        = tree.ID(sftpWindowHits, "menu-copy")
 	hitSFTPWindowMenuCopyName    = tree.ID(sftpWindowHits, "menu-copy-name")
@@ -118,8 +119,11 @@ type sftpWindowScratch struct {
 	treeSet        bool
 	filter         ui.Box
 	sudoMode       ui.Box
-	buttons        [24]sftpIconButton
-	buttonCount    int
+	buttons        []sftpIconButton
+}
+
+func (s *sftpWindowScratch) recordButton(box ui.Box, id gfx.ID) {
+	s.buttons = append(s.buttons, sftpIconButton{box: box, id: id})
 }
 
 func (s *sftpWindowScratch) columnsResizable() bool {
@@ -201,9 +205,11 @@ func (w *sftpWindow) declareConfirmations() {
 				InitialFocusID: hitSFTPWindowExternalKeep, NoClose: true,
 			})
 			dialog.Footer(func() {
+				busy := !w.owner.externalEditReady()
 				w.owner.dialogActionFooter(
-					components.ButtonAction{ID: hitSFTPWindowExternalKeep, Label: m.Cancel, Variant: components.ButtonDefault},
-					components.ButtonAction{ID: hitSFTPWindowExternalReplace, Label: tools.ExtEditReplace, Variant: components.ButtonDanger},
+					components.ButtonAction{ID: hitSFTPWindowExternalKeep, Label: tools.ExtEditKeepLocal, Variant: components.ButtonDefault},
+					components.ButtonAction{ID: hitSFTPWindowExternalReload, Label: tools.ExtEditReloadServer, Variant: components.ButtonDefault, Disabled: busy},
+					components.ButtonAction{ID: hitSFTPWindowExternalReplace, Label: tools.ExtEditReplace, Variant: components.ButtonDanger, Disabled: busy},
 				)
 			})
 		}
@@ -216,7 +222,7 @@ func (w *sftpWindow) declarePaneSide(side int, bounds gfx.Rect, part bool) {
 		return
 	}
 	s := &w.ui.panes[side]
-	*s = sftpWindowScratch{side: side, bounds: bounds}
+	*s = sftpWindowScratch{side: side, bounds: bounds, buttons: s.buttons[:0]}
 	if part {
 		name := fileTabLocalPart
 		if side == 1 {
@@ -637,8 +643,7 @@ func (w *sftpWindow) declarePane(s *sftpWindowScratch, side int, tab *sftpPaneTa
 	}
 	s.scrollX = snapSFTPScroll(min(max(folder.scrollX, 0), maxScrollX))
 	icon := func(id gfx.ID, glyph uint8, hint string, disabled bool, style iconButtonStyle) {
-		s.buttons[s.buttonCount] = sftpIconButton{box: w.owner.declareIconButton(id, glyph, hint, disabled, style).Size(sftpButton, sftpButton), id: id}
-		s.buttonCount++
+		s.recordButton(w.owner.declareIconButton(id, glyph, hint, disabled, style).Size(sftpButton, sftpButton), id)
 	}
 	controlBg := w.owner.sftpPaneControlBg()
 	listBg := w.owner.sftpPaneListBg()
@@ -662,8 +667,7 @@ func (w *sftpWindow) declarePane(s *sftpWindowScratch, side int, tab *sftpPaneTa
 					containerDisabled := !tab.connected() || tab.pendingConnect
 					anchor := w.owner.declareIconButton(sftpPaneContainer[side], iconDocker, m.SFTPWindow.ContainerFiles, containerDisabled, containerStyle).Size(sftpButton, sftpButton)
 					w.ui.containerAnchor[side] = anchor
-					s.buttons[s.buttonCount] = sftpIconButton{box: anchor, id: sftpPaneContainer[side]}
-					s.buttonCount++
+					s.recordButton(anchor, sftpPaneContainer[side])
 				}
 				if bounds.Width >= sftpPaneTransferWidth {
 					transferGlyph := uint8(iconSFTPUpload)
@@ -867,7 +871,7 @@ func (w *sftpWindow) declarePane(s *sftpWindowScratch, side int, tab *sftpPaneTa
 			})
 		}
 	})
-	for _, button := range s.buttons[:s.buttonCount] {
+	for _, button := range s.buttons {
 		switch button.id {
 		case sftpWindowMore[side]:
 			w.ui.headerAnchor[side] = button.box

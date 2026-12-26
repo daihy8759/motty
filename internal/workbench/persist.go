@@ -64,6 +64,7 @@ type savedState struct {
 	TabHoverDelayMS            int                     `json:"tab_hover_delay_ms,omitempty"`
 	TabNumbers                 bool                    `json:"tab_numbers,omitempty"`
 	TabIconsHidden             bool                    `json:"tab_icons_hidden,omitempty"`
+	TabIPSuffix                bool                    `json:"tab_ip_suffix,omitempty"`
 	NumberDuplicateTabs        bool                    `json:"number_duplicate_tabs,omitempty"`
 	HiddenNav                  []string                `json:"hidden_nav,omitempty"`
 	NavOrder                   []string                `json:"nav_order,omitempty"`
@@ -271,6 +272,7 @@ type savedState struct {
 	CustomEditorPath      string              `json:"custom_editor_path,omitempty"`
 	Toolbars              *savedToolbars      `json:"toolbars,omitempty"`
 	UpdateCheck           string              `json:"update_check,omitempty"`
+	UpdateAutoDownload    bool                `json:"update_auto_download,omitempty"`
 	UpdateSource          string              `json:"update_source,omitempty"`
 	CloseAction           string              `json:"close_action,omitempty"`
 	KeepWindowsOnExit     string              `json:"keep_windows_on_exit,omitempty"`
@@ -795,6 +797,7 @@ func (state *State) snapshot() savedState {
 		TabHoverDelayMS:              state.tabHoverDelayMS,
 		TabNumbers:                   state.tabNumbers,
 		TabIconsHidden:               state.tabIconsHidden,
+		TabIPSuffix:                  state.tabIPSuffix,
 		NumberDuplicateTabs:          state.numberDuplicateTabs,
 		HiddenNav:                    state.hiddenNav.savedKeys(),
 		NavOrder:                     state.navOrderKeys(),
@@ -971,6 +974,7 @@ func (state *State) snapshot() savedState {
 		CustomEditorPath:           state.customEditorPath,
 		Toolbars:                   state.toolbars.sharedSnapshot(state.terminalToolbarPosition, state.terminalToolbarSize),
 		UpdateCheck:                updateCheckString(state.updateAtStart),
+		UpdateAutoDownload:         state.updateAutoDownload,
 		UpdateSource:               state.update.source.String(),
 		CloseAction:                state.closeAction.String(),
 		KeepWindowsOnExit:          state.keepWindows.String(),
@@ -1762,6 +1766,7 @@ func (state *State) restoreShared(saved savedState) {
 	state.terminalRightClickPaste = saved.TerminalRightClickPaste
 	state.terminalMiddleClickPasteOff = saved.TerminalMiddleClickPasteOff
 	state.terminalCtrlVPasteOff = saved.TerminalCtrlVPasteOff
+	state.tabIPSuffix = saved.TabIPSuffix
 	state.numberDuplicateTabs = saved.NumberDuplicateTabs
 	state.tabTitleMode = saved.TabTitleMode
 	if state.tabTitleMode == "" && saved.TerminalTabTitle {

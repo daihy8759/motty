@@ -1041,9 +1041,9 @@ func (state *State) hostFormHeight() float32 {
 		// 终端传输方式提示位于协议选择行下方。
 		height += hostTerminalHintHeight
 	}
-	if state.editor.protocol == protocolSSH || state.editor.protocol == protocolVNC || state.editor.protocol == protocolRDP || state.editor.protocol == protocolSPICE {
-		// The jump route row sits under the proxy row: SSH hosts and remote
-		// desktops are both reached through one.
+	if state.editor.protocol == protocolSSH || state.editor.protocol == protocolVNC || state.editor.protocol == protocolRDP || state.editor.protocol == protocolSPICE || state.editor.protocol == protocolWeb {
+		// The jump route row sits under the proxy row: SSH hosts, remote
+		// desktops and web links are all reached through one.
 		height += hostFormRowHeight
 	}
 	if state.hostErrorInBody() {

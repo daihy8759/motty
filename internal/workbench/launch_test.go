@@ -42,13 +42,13 @@ func TestLaunchTextReadsWhatPeopleTypeAtACommandLine(t *testing.T) {
 		{[]string{"--background"}, "", false},
 		{nil, "", false},
 	} {
-		text, _, link, _ := launchText(test.args)
+		text, _, link, _, _ := launchText(test.args)
 		if text != test.text || link != test.link {
 			t.Errorf("launchText(%q) = %q, %v; want %q, %v", test.args, text, link, test.text, test.link)
 		}
 	}
 	// What the PuTTY-style words turn into must parse to the target meant.
-	text, _, _, _ := launchText([]string{"-ssh", "-P", "2222", "-l", "bob", "host"})
+	text, _, _, _, _ := launchText([]string{"-ssh", "-P", "2222", "-l", "bob", "host"})
 	if parsed, err := parseConnection(text); err != nil || parsed.user != "bob" || parsed.host != "host" || parsed.port != 2222 {
 		t.Fatalf("PuTTY words became %+v, %v", parsed, err)
 	}
@@ -60,9 +60,9 @@ func TestLaunchTextReadsWhatPeopleTypeAtACommandLine(t *testing.T) {
 func TestLaunchTextReadsAnXshellTabName(t *testing.T) {
 	const url = "ssh://maxxd:[OTP]123456@##@10.0.0.9:ssh:22:accuser@203.0.113.5:22"
 	args := []string{"-url", url, "-newtab", "10.0.0.9"}
-	text, label, link, interactiveOnly := launchText(args)
-	if text != url || label != "10.0.0.9" || !link || interactiveOnly {
-		t.Fatalf("launchText(%q) = %q, %q, %v, %v", args, text, label, link, interactiveOnly)
+	text, label, link, options, err := launchText(args)
+	if err != nil || text != url || label != "10.0.0.9" || !link || options.interactiveOnly {
+		t.Fatalf("launchText(%q) = %q, %q, %v, %+v, %v", args, text, label, link, options, err)
 	}
 	parsed, err := parseConnection(text)
 	if err != nil {
@@ -106,12 +106,12 @@ func TestLaunchTextReadsTheInteractiveOnlyRequest(t *testing.T) {
 		{[]string{"--interactive-only", "ssh://bob@host:2222/"}, "ssh://bob@host:2222/"},
 		{[]string{"--interactive-only", "alice@host"}, "alice@host"},
 	} {
-		text, _, _, interactiveOnly := launchText(test.args)
-		if text != test.text || !interactiveOnly {
-			t.Errorf("launchText(%q) = %q, interactiveOnly %v; want %q, true", test.args, text, interactiveOnly, test.text)
+		text, _, _, options, err := launchText(test.args)
+		if err != nil || text != test.text || !options.interactiveOnly {
+			t.Errorf("launchText(%q) = %q, interactiveOnly %v, %v; want %q, true", test.args, text, options.interactiveOnly, err, test.text)
 		}
 	}
-	if _, _, _, interactiveOnly := launchText([]string{"alice@host"}); interactiveOnly {
+	if _, _, _, options, err := launchText([]string{"alice@host"}); err != nil || options.interactiveOnly {
 		t.Fatal("a plain target asked for an interactive-only session")
 	}
 }

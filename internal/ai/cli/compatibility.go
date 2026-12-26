@@ -32,6 +32,8 @@ type capabilityCheck struct {
 	env      []string
 	isolate  bool
 	validate func([]byte) checkFailure
+	// observe records query-only capability facts from a validated reply.
+	observe func(*command, []byte)
 }
 
 // probeCache remembers the first three capability checks keyed by the binary
@@ -51,8 +53,9 @@ type probeEntry struct {
 }
 
 type probeValue struct {
-	version string
-	flavor  string
+	version  string
+	flavor   string
+	features map[string]bool
 }
 
 var capabilityCache probeCache
@@ -191,7 +194,7 @@ func probeAdapter(ctx context.Context, a adapter, c *command) error {
 		if entry.err != nil {
 			return entry.err
 		}
-		c.version, c.flavor = entry.value.version, entry.value.flavor
+		c.version, c.flavor, c.features = entry.value.version, entry.value.flavor, entry.value.features
 		return nil
 	}
 	if !owner {
@@ -204,7 +207,7 @@ func probeAdapter(ctx context.Context, a adapter, c *command) error {
 		if entry.err != nil {
 			return entry.err
 		}
-		c.version, c.flavor = entry.value.version, entry.value.flavor
+		c.version, c.flavor, c.features = entry.value.version, entry.value.flavor, entry.value.features
 		return nil
 	}
 	value, err := probeUncached(ctx, a, c)
@@ -282,8 +285,11 @@ func probeUncached(ctx context.Context, a adapter, c *command) (probeValue, erro
 		if failure := check.validate(raw); failure.reason != "" {
 			return probeValue{}, compatibilityFailure(a.program, *c, check.label, failure.reason, failure.detail)
 		}
+		if check.observe != nil {
+			check.observe(c, raw)
+		}
 	}
-	return probeValue{version: c.version, flavor: c.flavor}, nil
+	return probeValue{version: c.version, flavor: c.flavor, features: c.features}, nil
 }
 
 // missingFlag reports the first declared capability the help page does not list.

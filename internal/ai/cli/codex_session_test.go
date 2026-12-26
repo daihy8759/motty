@@ -995,7 +995,12 @@ func TestCodexUpstreamAppServerHelper(t *testing.T) {
 			}
 		}
 	}
+	logLine("args:" + strings.Join(os.Args, "\x00"))
 	logLine("start:" + mode)
+	mcpServer := "motty"
+	if strings.Contains(strings.Join(os.Args, " "), `mcp_servers={"functions"=`) {
+		mcpServer = codexDefaultNamespaceServer
+	}
 	out := json.NewEncoder(os.Stdout)
 	send := func(v any) { _ = out.Encode(v) }
 	notify := func(method string, params any) {
@@ -1023,7 +1028,7 @@ func TestCodexUpstreamAppServerHelper(t *testing.T) {
 		case "thread/start":
 			logLine("thread")
 			reply(map[string]any{"thread": map[string]any{"id": threadID}})
-			notify("mcpServer/startupStatus/updated", map[string]any{"name": "motty", "status": "ready"})
+			notify("mcpServer/startupStatus/updated", map[string]any{"name": mcpServer, "status": "ready"})
 		case "turn/start":
 			var params struct {
 				Input []struct {
@@ -1298,4 +1303,70 @@ func TestCodexAppServerE2E(t *testing.T) {
 	}
 	t.Logf("second turn took %s", time.Since(start))
 	Shutdown()
+}
+
+func TestCodexFeatureObservation(t *testing.T) {
+	c := command{}
+	observeCodexFeatures(&c, []byte("Feature Stage Enabled\nnon_prefixed_mcp_tool_names under development false\ngoals stable true\n"))
+	if _, ok := c.features[codexNonPrefixedFeature]; !ok || !c.features["goals"] {
+		t.Fatalf("features = %v", c.features)
+	}
+}
+
+func TestCodexSessionPublishesToolsInDefaultNamespaceWhenSupported(t *testing.T) {
+	features := map[string]bool{codexNonPrefixedFeature: false}
+	if codexDefaultNamespace(command{}, nil) {
+		t.Fatal("unknown feature build must keep the isolated server")
+	}
+	if codexDefaultNamespace(command{features: features}, []string{codexDefaultNamespaceServer}) {
+		t.Fatal("user functions server collision must keep the isolated server")
+	}
+	for _, tc := range []struct {
+		name       string
+		features   map[string]bool
+		defaultFns bool
+	}{
+		{"supported", features, true},
+		{"legacy Codex", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logPath := t.TempDir() + "/codex.log"
+			base := upstreamCodexHelperCommand(t, "stream", logPath)
+			base.features = tc.features
+			req := codexTestRequest("namespace-" + tc.name)
+			req.Tools = []llm.ToolSpec{{Name: "terminal_exec", Description: "run", Schema: json.RawMessage(`{"type":"object"}`)}}
+			defer Release(req.SessionID)
+			if err := runCodexSession(t.Context(), store.KindCodexCLI, base, req, func(context.Context, llm.ToolCall) gate.Result {
+				return gate.Result{}
+			}, func(llm.Event) {}); err != nil {
+				t.Fatal(err)
+			}
+			thread, _ := codexConversationThread(req.SessionID)
+			if thread == nil {
+				t.Fatal("conversation thread missing")
+			}
+			var args string
+			for _, line := range readCodexLog(t, logPath) {
+				if line, ok := strings.CutPrefix(line, "args:"); ok {
+					args = line
+				}
+			}
+			featureArg := `features.non_prefixed_mcp_tool_names={enabled=true,server_names=["functions"]}`
+			if tc.defaultFns {
+				if thread.serverName != codexDefaultNamespaceServer {
+					t.Fatalf("serverName = %q", thread.serverName)
+				}
+				if !strings.Contains(args, featureArg) || !strings.Contains(args, `mcp_servers={"functions"={url=`) {
+					t.Fatalf("supported build args lack the default namespace config: %q", args)
+				}
+			} else {
+				if thread.serverName != "motty" {
+					t.Fatalf("serverName = %q", thread.serverName)
+				}
+				if strings.Contains(args, "non_prefixed_mcp_tool_names") || !strings.Contains(args, `mcp_servers={"motty"={url=`) {
+					t.Fatalf("legacy build args changed: %q", args)
+				}
+			}
+		})
+	}
 }
