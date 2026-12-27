@@ -110,8 +110,8 @@ func TestWSLStartDirectoryIsOnlyAWayTheDistributionCanReach(t *testing.T) {
 		"/home/me":                       "",
 		"C:\\a\nb":                       "",
 	} {
-		if got := wslStartDirectory(dir, "Ubuntu"); got != want {
-			t.Errorf("wslStartDirectory(%q) = %q, want %q", dir, got, want)
+		if got := WSLDirectoryArgument(dir, "Ubuntu"); got != want {
+			t.Errorf("WSLDirectoryArgument(%q) = %q, want %q", dir, got, want)
 		}
 	}
 }

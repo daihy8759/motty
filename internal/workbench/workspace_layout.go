@@ -428,7 +428,9 @@ func (state *State) refreshReturnedLocalFiles() {
 			session.files.refreshOnShow = false
 			return
 		}
-		_ = state.refreshLocalDirectory(session.files)
+		if state.canRefreshShownLocalFiles(session, session.files) {
+			_ = state.refreshLocalDirectory(session.files)
+		}
 	}
 }
 

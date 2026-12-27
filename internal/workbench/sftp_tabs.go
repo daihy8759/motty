@@ -334,10 +334,6 @@ func (state *State) closeSFTPTabForSource(sessionID uint32) {
 	}
 }
 
-func (state *State) syncSFTPTabs() {
-	state.rebuildFileTabOptions()
-}
-
 func (state *State) rebuildFileTabOptions() {
 	total := state.documentTabCount()
 	if cap(state.fileTabOptions) < total {
@@ -459,7 +455,7 @@ func (state *State) declareSFTPWorkspaceIn(w *sftpWindow, bounds gfx.Rect) {
 	w.ui.panes[1] = sftpWindowScratch{buttons: w.ui.panes[1].buttons[:0]}
 	ui.Part(fileTabPart)
 	ui.Column().Absolute().Left(bounds.X).Top(bounds.Y).Width(bounds.Width).Height(bounds.Height).
-		Clip().Background(state.sftpPaneListBg()).Children(func() {
+		Clip().Background(w.workspaceGround()).Children(func() {
 		state.declareSFTPTabContent(w, bounds)
 	})
 	if btab := w.openBookmarkTab(); btab != nil {

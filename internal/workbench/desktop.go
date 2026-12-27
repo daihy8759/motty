@@ -967,8 +967,10 @@ func remoteModifier(key gfx.Key) (desktop.Key, bool) {
 		return desktop.KeyShift, true
 	case gfx.KeyControlLeft, gfx.KeyControlRight:
 		return desktop.KeyControl, true
-	case gfx.KeyAltLeft, gfx.KeyAltRight:
+	case gfx.KeyAltLeft:
 		return desktop.KeyAlt, true
+	case gfx.KeyAltRight:
+		return desktop.KeyAltRight, true
 	case gfx.KeyMetaLeft, gfx.KeyMetaRight:
 		return desktop.KeyMeta, true
 	}
@@ -1594,6 +1596,7 @@ func (state *State) desktopText(sessionID uint32, event app.TextEvent) app.TextS
 	}
 	typing := !view.released && !view.ended
 	if typing && (event.Kind == app.TextInsert || event.Kind == app.TextPaste || event.Kind == app.TextPasteNoText) {
+		state.tabHover = windowTabHover{}
 		view.desktopUserInput()
 	}
 	switch event.Kind {
@@ -2005,7 +2008,7 @@ func (state *State) declareDesktopInfoBar(session *Session, view *desktopView, s
 					if state.notesPanelOpen() {
 						notesStyle = iconButtonActive
 					}
-					state.declareIconButton(state.paneIdentity(session, hitNotesPanel), iconNotebook, state.noteText("Notes", "笔记"), false, notesStyle).Size(barToolSize, barToolSize).Shrink(0)
+					state.declareIconButton(state.paneIdentity(session, hitNotesPanel), iconNotebook, state.noteText("Notes", "笔记", "Заметки"), false, notesStyle).Size(barToolSize, barToolSize).Shrink(0)
 				}
 				if !view.readOnly {
 					s.capture, _ = state.declareDesktopKeyboardSwitch(session, view, view.area.Width >= desktopKeyboardLabelMinWidth)

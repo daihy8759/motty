@@ -220,9 +220,9 @@ var settingsSearchStates = []struct {
 		},
 		expect: func(state *State) map[settingsCategory][]string {
 			return map[settingsCategory][]string{settingsAssistant: {
-				state.noteText("Check original model", "检查转移前模型是否恢复"),
-				state.noteText("Interval (min)", "探测间隔（分钟）"),
-				state.noteText("Automatically return when idle", "恢复后空闲时自动切回"),
+				state.noteText("Check original model", "检查转移前模型是否恢复", "Проверять исходную модель"),
+				state.noteText("Interval (min)", "探测间隔（分钟）", "Интервал (мин)"),
+				state.noteText("Automatically return when idle", "恢复后空闲时自动切回", "Возвращаться при простое"),
 			}}
 		},
 	},
@@ -241,7 +241,7 @@ var settingsSearchStates = []struct {
 // pages to each other: every row and group a page paints can be searched for,
 // and every entry of the index finds the row it names on its page.
 func TestSettingsSearchFindsEveryRowThePagesPaint(t *testing.T) {
-	for _, language := range []i18n.Language{i18n.Chinese, i18n.English, i18n.TraditionalChinese} {
+	for _, language := range []i18n.Language{i18n.Chinese, i18n.English, i18n.TraditionalChinese, i18n.Russian} {
 		for _, setup := range settingsSearchStates {
 			t.Run(fmt.Sprint(language)+"/"+setup.name, func(t *testing.T) {
 				options := testOptions(t)
@@ -349,7 +349,7 @@ func settingsSearchEnter(t *testing.T, state *State, query string, size gfx.Size
 // search used to miss, and a few that newer rows hold inside them, and presses
 // Enter: the page shows the row's category scrolled to it, with the row ringed.
 func TestSettingsSearchEnterOpensTheRowsItNowFinds(t *testing.T) {
-	for _, language := range []i18n.Language{i18n.Chinese, i18n.English, i18n.TraditionalChinese} {
+	for _, language := range []i18n.Language{i18n.Chinese, i18n.English, i18n.TraditionalChinese, i18n.Russian} {
 		t.Run(fmt.Sprint(language), func(t *testing.T) {
 			state := newTestState(t, testOptions(t))
 			state.setLanguage(language)
@@ -472,7 +472,7 @@ func TestSettingsSearchRebuildsRouteRowsWhenRoutesLoad(t *testing.T) {
 	size := gfx.Size{Width: 1200, Height: 700}
 	var canvas gfx.Canvas
 	state.Paint(&canvas, size)
-	typeInto(state, hitSettingsSearch, state.noteText("Cooldown", "启用故障冷却"))
+	typeInto(state, hitSettingsSearch, state.noteText("Cooldown", "启用故障冷却", "Пауза"))
 	canvas.Reset()
 	state.Paint(&canvas, size)
 	hasEntry := func(anchor string) bool {
@@ -483,7 +483,7 @@ func TestSettingsSearchRebuildsRouteRowsWhenRoutesLoad(t *testing.T) {
 		}
 		return false
 	}
-	if state.ai.routes.loaded || state.settings.count != 0 || hasEntry(state.noteText("Cooldown", "启用故障冷却")) {
+	if state.ai.routes.loaded || state.settings.count != 0 || hasEntry(state.noteText("Cooldown", "启用故障冷却", "Пауза")) {
 		t.Fatalf("before routes load: loaded=%t count=%d", state.ai.routes.loaded, state.settings.count)
 	}
 
@@ -492,13 +492,13 @@ func TestSettingsSearchRebuildsRouteRowsWhenRoutesLoad(t *testing.T) {
 	if !state.settingsSearching() {
 		t.Fatal("search closed while refreshing the route rows")
 	}
-	for _, anchor := range []string{noteText("Cooldown", "启用故障冷却"), noteText("Cooldown (min)", "冷却时间（分钟）")} {
+	for _, anchor := range []string{noteText("Cooldown", "启用故障冷却", "Пауза"), noteText("Cooldown (min)", "冷却时间（分钟）", "Пауза (мин)")} {
 		if !hasEntry(anchor) {
 			t.Errorf("after routes load without typing again, search misses %q", anchor)
 		}
 	}
-	if hasEntry(noteText("Interval (min)", "探测间隔（分钟）")) {
-		t.Fatalf("search offers %q while probes are off", noteText("Interval (min)", "探测间隔（分钟）"))
+	if hasEntry(noteText("Interval (min)", "探测间隔（分钟）", "Интервал (мин)")) {
+		t.Fatalf("search offers %q while probes are off", noteText("Interval (min)", "探测间隔（分钟）", "Интервал (мин)"))
 	}
 
 	policy.Probe = true
@@ -514,11 +514,11 @@ func TestSettingsSearchRebuildsRouteRowsWhenRoutesLoad(t *testing.T) {
 	state.Paint(&canvas, size)
 
 	state.clearSettingsSearch()
-	typeInto(state, hitSettingsSearch, noteText("Interval (min)", "探测间隔（分钟）"))
+	typeInto(state, hitSettingsSearch, noteText("Interval (min)", "探测间隔（分钟）", "Интервал (мин)"))
 	canvas.Reset()
 	state.Paint(&canvas, size)
-	if !hasEntry(noteText("Interval (min)", "探测间隔（分钟）")) {
-		t.Fatalf("search misses %q with probes on", noteText("Interval (min)", "探测间隔（分钟）"))
+	if !hasEntry(noteText("Interval (min)", "探测间隔（分钟）", "Интервал (мин)")) {
+		t.Fatalf("search misses %q with probes on", noteText("Interval (min)", "探测间隔（分钟）", "Интервал (мин)"))
 	}
 }
 
@@ -1946,7 +1946,7 @@ func TestSettingsSearchListsAPageInItsOrder(t *testing.T) {
 }
 
 func TestSettingsSearchFindsAIRoutingRowsOnInnerTabs(t *testing.T) {
-	for _, language := range []i18n.Language{i18n.Chinese, i18n.English, i18n.TraditionalChinese} {
+	for _, language := range []i18n.Language{i18n.Chinese, i18n.English, i18n.TraditionalChinese, i18n.Russian} {
 		t.Run(fmt.Sprint(language), func(t *testing.T) {
 			state := newTestState(t, testOptions(t))
 			state.setLanguage(language)
@@ -1956,16 +1956,16 @@ func TestSettingsSearchFindsAIRoutingRowsOnInnerTabs(t *testing.T) {
 			}
 			state.Click(hitSettings)
 			size := gfx.Size{Width: 1200, Height: 620}
-			source := state.noteText("Source models", "生效范围")
-			schedule := state.noteText("Schedule", "时段路由")
+			source := state.noteText("Source models", "生效范围", "Исходные модели")
+			schedule := state.noteText("Schedule", "时段路由", "Расписание")
 			cases := []struct {
 				query    string
 				anchor   string
 				routeTab int
 			}{
-				{state.noteText("Time windows", "时段优先级"), state.noteText("Time windows", "时段优先级"), routeSettingsSchedule},
-				{state.noteText("Retention (days)", "保留天数"), state.noteText("Retention (days)", "保留天数"), routeSettingsGeneral},
-				{state.noteText("This conversation", "仅当前会话"), state.noteText("This conversation", "仅当前会话"), routeSettingsHistory},
+				{state.noteText("Time windows", "时段优先级", "Интервалы времени"), state.noteText("Time windows", "时段优先级", "Интервалы времени"), routeSettingsSchedule},
+				{state.noteText("Retention (days)", "保留天数", "Срок хранения (дни)"), state.noteText("Retention (days)", "保留天数", "Срок хранения (дни)"), routeSettingsGeneral},
+				{state.noteText("This conversation", "仅当前会话", "Только этот чат"), state.noteText("This conversation", "仅当前会话", "Только этот чат"), routeSettingsHistory},
 				{source, source, routeSettingsFailover},
 				{source + " · " + schedule, source, routeSettingsSchedule},
 			}

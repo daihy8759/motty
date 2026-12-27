@@ -185,6 +185,7 @@ type ToolsMessages struct {
 	SnippetBGRunFmt           string
 	SnippetBGDoneFmt          string
 	SnippetBGFailedFmt        string
+	SnippetShowBarHint        string
 	SnippetLines              string
 	SnippetShortcut           string
 	SnippetShortcutNone       string
@@ -1076,6 +1077,12 @@ type ToolsMessages struct {
 	SyncRestoreWarning                   string
 	SyncRestoreConfirm                   string
 	SyncRestoreChanged                   string
+	SyncRestoreVersion                   string
+	SyncRestoreLatest                    string
+	SyncRestoreVersionUnknown            string
+	SyncRestoreVersionInvalid            string
+	SyncRestoreVersions                  string
+	SyncErrVersionsUnavailable           string
 	SyncAuto                             string
 	SyncAutoDescription                  string
 	SyncRunFailedFmt                     string
@@ -1178,6 +1185,7 @@ type ToolsMessages struct {
 	OutputSaveTitle                      string
 	OutputSavedFmt                       string
 	OutputSaveFailedFmt                  string
+	OutputTruncatedFmt                   string
 	OutputEmpty                          string
 	CloseAppTitle                        string
 	CloseAppDescriptionFmt               string
@@ -1499,6 +1507,19 @@ type ToolsMessages struct {
 	RemoteDiskUsageTitle              string
 	RemoteDiskUsageHint               string
 	RemoteDiskUsageLoading            string
+	RemoteLocalVolumes                string
+	RemoteBuildCache                  string
+	RemoteCardDangling                string
+	RemoteCardDanglingHint            string
+	RemoteCardStopped                 string
+	RemoteCardStoppedHint             string
+	RemoteCardNetworks                string
+	RemoteCardNetworksHint            string
+	RemoteCardCacheHint               string
+	RemoteCardImages                  string
+	RemoteCardImagesHint              string
+	RemoteCardVolumes                 string
+	RemoteCardVolumesHint             string
 	RemotePruneStoppedContainers      string
 	RemotePruneUnusedImages           string
 	RemotePruneUnusedVolumes          string
@@ -1530,6 +1551,7 @@ type ToolsMessages struct {
 	ExtEditRefused                    string
 	ExtEditOpenFailedFmt              string
 	ExtEditReloadWriteFailedFmt       string
+	ExtEditReloadChangedFmt           string
 	ExtEditConflictTitle              string
 	ExtEditConflictDescriptionFmt     string
 	ExtEditReplace                    string
@@ -1567,6 +1589,7 @@ type ToolsMessages struct {
 	BgEnabled                         string
 	BgHideApplication                 string
 	BgHideApplicationDescription      string
+	BgGlobal                          string
 	BgVisibility                      string
 	BgBlur                            string
 	BgLoading                         string

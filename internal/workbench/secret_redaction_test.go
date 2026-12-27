@@ -12,9 +12,10 @@ import (
 
 func joinRecordedOutput(recording *terminalRecording) string {
 	var builder strings.Builder
-	for _, event := range recording.events {
+	for index := range recording.events {
+		event := recording.events[index]
 		if event.direction == terminalRecordingOutput {
-			builder.Write(event.data)
+			builder.Write(recording.eventData(index))
 		}
 	}
 	return builder.String()

@@ -2241,6 +2241,7 @@ func (state *State) AIPanelInput(context app.TextInputContext) *app.TextInput {
 }
 
 func (state *State) aiPanelText(event app.TextEvent) app.TextState {
+	state.tabHover = windowTabHover{}
 	ai := &state.ai
 	if event.Kind == app.TextPasteNoText || event.Kind == app.TextPaste {
 		// What a file manager copied is attached before anything else is done
@@ -2379,7 +2380,7 @@ func sftpAskAIPaths(view *sftpView) []string {
 	}
 	var paths []string
 	for index := range folder.rows {
-		row := &folder.rows[index]
+		row := folder.rows[index]
 		if !row.selected {
 			continue
 		}

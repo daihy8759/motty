@@ -429,7 +429,6 @@ var (
 	hitSFTPFolderBrowse    = tree.ID(sftpHits, "sftp-folder-browse")
 	hitSFTPPickerUp        = tree.ID(sftpHits, "sftp-picker-up")
 	hitSFTPPickerCrumbs    = tree.Sub(sftpHits, tree.Name("sftp-picker-crumb")) // + the ancestor index
-	hitSFTPEditor          = tree.ID(sftpHits, "sftp-editor")
 	hitSFTPBreadcrumbList  = tree.Sub(sftpHits, tree.Name("sftp-breadcrumb"))
 	hitSFTPEntryList       = tree.Sub(sftpHits, tree.Name("sftp-entry"))
 	hitSFTPColumnList      = tree.Sub(sftpHits, tree.Name("sftp-column"))
@@ -874,18 +873,19 @@ type State struct {
 	desktopBar desktopFullscreenBar
 	// desktopAwake says this window already holds the sleep request for a visible
 	// remote desktop; see keepAwakeForDesktop.
-	desktopAwake    bool
-	hostView        hostViewMode
-	hostOrder       hostOrderMode
-	hostOrderMenu   bool
-	hostFields      hostListFields
-	hostFieldsMenu  bool
-	hostOrderButton gfx.Rect
-	hostSort        hostSortState
-	bg              backgroundState
-	hostsContent    float32
-	hostGroupMenu   bool
-	importMenu      bool
+	desktopAwake                           bool
+	hostView                               hostViewMode
+	hostOrder                              hostOrderMode
+	hostOrderMenu                          bool
+	hostFields                             hostListFields
+	hostFieldsMenu                         bool
+	hostOrderButton                        gfx.Rect
+	hostSort                               hostSortState
+	bg                                     backgroundState
+	backgroundDecoding, backgroundBlurring bool
+	hostsContent                           float32
+	hostGroupMenu                          bool
+	importMenu                             bool
 	// keysMenu is the open menu under the Keychain page's Add Key button.
 	keysMenu bool
 	// keysMore is the open menu under the Keychain page's More button, and
@@ -931,6 +931,8 @@ type State struct {
 	selectedWorkspaceTemplateID   string
 	workspaceLibraryExpanded      bool
 	workspaceLibraryPointerID     string
+	workspaceLibraryDrag          ui.DragState
+	workspaceLibraryDrop          func(gfx.ID, gfx.ID)
 	workspaceLibraryScroll        float32
 	workspaceLibraryScrollSynced  float32
 	workspaceLibraryBounds        gfx.Rect
@@ -1021,6 +1023,7 @@ type State struct {
 	// as the platform reported when it opened: the setting means nothing without it.
 	windowComposited atomic.Bool
 	iconColor        iconColor
+	iconArt          iconArtwork
 	logoSize         logoSize
 	networkProxy     networkProxyMode
 	// sshBrowser is the Chromium-family browser the SSH tab's browser opens.
@@ -1068,6 +1071,7 @@ type State struct {
 	// an open RDP session.
 	desktopResolution  desktopResolutionDialog
 	localStart         localStartPolicy
+	closedLocalTabs    []closedLocalTab
 	lastLocalDirectory string // where a local shell last was; a new local terminal starts there when no local tab is in front
 	localShellMenu     localShellSelect
 	// hiddenShells are the shells the pickers leave out, by their choice path.
@@ -1091,10 +1095,9 @@ type State struct {
 	workspaceMaxPanes           int
 	terminalFindPrefs           terminalFindPreferences
 	findSettingsUI              terminalFindSettingsUI
-	// terminalFindHistory is the recent find queries offered by the bar's
-	// drop-down, most recent first; findHistoryOpen is that drop-down's state.
+	// terminalFindHistory is the recent find queries the find field walks with
+	// the Up and Down keys, most recent first.
 	terminalFindHistory []string
-	findHistoryOpen     bool
 	// terminalZoomSaveTimer coalesces a primary+wheel burst into one save once the
 	// gesture settles; see scheduleTerminalZoomSave.
 	terminalZoomSaveTimer *time.Timer
@@ -1736,7 +1739,7 @@ func (state *State) Close() {
 	state.noteActiveLocalDirectory()
 	state.save()
 	state.closeNoteWatches()
-	state.notes.clearNoteImages()
+	state.notes.clearNotePreview()
 	for id := range state.noteSidebars {
 		state.closeNoteSidebar(id)
 	}
@@ -1809,16 +1812,16 @@ func (state *State) Close() {
 			// output log its buffered tail and close the file here, or the
 			// shell's release below would drop the last chunks unwritten.
 			state.stopTerminalOutputLog(session.term)
+			if session.term.screen != nil {
+				session.term.screen.DiscardPendingImages()
+			}
 		}
 		if session.term != nil && session.term.shell != nil {
 			releaseShell(session.term.shell)
 		}
 		session.term.abandonShell()
 		session.term.stopIdleKeepAlive()
-		session.closeDesktop()
-		if session.conn != nil {
-			session.conn.Cancel()
-		}
+		session.endConnection()
 	}
 	for _, writer := range state.finishingLogs {
 		<-writer.done
@@ -3070,6 +3073,8 @@ func (state *State) click(id gfx.ID, feedback bool) {
 		state.startElevatedTerminal("")
 	case id == hitWindowLocalTerminal || id == hitHostsLocalTerminal:
 		state.openLocalTerminal()
+	case id == hitReopenLocalTab:
+		state.reopenLocalTab()
 	case id == hitGitHub:
 		state.openExternal(aboutRepoURL)
 	case id == hitTheme:
@@ -3231,6 +3236,14 @@ func (state *State) openNewWindow() {
 	}
 }
 
+// Cancel first: closing the picture can wait for I/O on the connection's tunnel.
+func (session *Session) endConnection() {
+	if session.conn != nil {
+		session.conn.Cancel()
+	}
+	session.closeDesktop()
+}
+
 // closeSession ends a tab: its connection and shell are released and the
 // neighbouring tab, or the host list when it was the last, takes over.
 func (state *State) closeSession(id uint32) {
@@ -3281,11 +3294,18 @@ func (state *State) endSession(id uint32, keepPane bool) {
 	state.finishSessionLog(session, sessionlog.StatusEnded, sessionlog.ReasonUserClosed)
 	state.cancelReconnect(session)
 	state.stopSessionForwards(session.ID, false)
-	if session.term != nil && session.term.shell != nil {
-		session.term.recording.stop()
-		releaseShell(session.term.shell)
-	}
 	if session.term != nil {
+		// Closing removes the session before the next pump can report shell
+		// termination. Complete any waiter and start background result expiry.
+		session.term.finishExec(endShell)
+		if session.term.screen != nil {
+			session.term.screen.DiscardPendingImages()
+		}
+		if session.term.shell != nil {
+			session.term.recording.stop()
+			releaseShell(session.term.shell)
+			session.term.shell = nil
+		}
 		state.stopTerminalOutputLog(session.term)
 	}
 	session.term.abandonShell()
@@ -3296,10 +3316,7 @@ func (state *State) endSession(id uint32, keepPane bool) {
 	state.closeSFTP(session)
 	state.stopRemoteStats(session)
 	state.forgetMuxLogin(session.ID)
-	session.closeDesktop()
-	if session.conn != nil {
-		session.conn.Cancel()
-	}
+	session.endConnection()
 	if state.modalSession == id {
 		state.closeModal()
 	}
@@ -3474,6 +3491,7 @@ func (state *State) closeWorkspace(id layoutcore.WorkspaceID) {
 // closeWorkspaceNow releases a tab after the caller has handled confirmation.
 func (state *State) closeWorkspaceNow(id layoutcore.WorkspaceID) {
 	state.workspaceTabs = state.deck.Workspaces(state.workspaceTabs[:0])
+	state.rememberClosedLocalTab(id)
 	place := state.windowTabIndex(windowTab{kind: windowTabWorkspace, id: uint32(id)})
 	previousSection := state.activeSection
 	wasActive := previousSection == sectionTerminal && state.deck.ActiveWorkspace() == id

@@ -99,6 +99,9 @@ type AgentOptions struct {
 	// Named HTTP clients follow the desktop mode and transfer root.
 	httpClient string
 	httpRecord string
+	// Web uses its own deployment-local grants and token, independent of desktop.
+	webToken   string
+	webApprove gate.Approver
 	// Keystore holds the vault's data key; nil is the system's, with a key file
 	// beside the vault where there is none.
 	Keystore vault.Keystore
@@ -519,7 +522,11 @@ func (b *agentBackend) RefreshPermissions(ctx context.Context) error {
 		b.refreshMu.Unlock()
 		return ctx.Err()
 	}
-	permitted, err := readAgentPermissions(ctx, b.options.StatePath)
+	key := localKey
+	if b.options.webToken != "" {
+		key = configstore.WebGrantsKey
+	}
+	permitted, err := readAgentPermissions(ctx, b.options.StatePath, key)
 	if err != nil {
 		// Only a passing failure keeps the last set. Everything else — a store
 		// that is not this store, a malformed page, a parse error, a file that
@@ -554,15 +561,23 @@ func (b *agentBackend) RefreshPermissions(ctx context.Context) error {
 		maps.DeleteFunc(permitted, func(id string, _ bool) bool { return !b.hostScope[id] })
 	}
 	b.permitted.Store(&permitted)
-	b.refreshCatalog()
+	catalogErr := b.refreshCatalog()
+	if catalogErr != nil && b.options.webToken != "" {
+		// Never route a Web approval to a stale catalog entry.
+		b.permitted.Store(&map[string]bool{})
+	}
+
 	// Enforce the new set right away: a poll or stop call that never lists hosts
 	// must not leave a closed host's command running.
-	dropped := b.closeUnpermitted(permitted)
+	dropped := b.closeUnpermitted(*b.permitted.Load())
 	// Closing a connection can wait on a dial that holds entry.mu, so do it
 	// after releasing refreshMu: otherwise a call with no host work at all waits
 	// behind that dial.
 	b.refreshMu.Unlock()
 	b.finishClosing(dropped)
+	if b.options.webToken != "" {
+		return catalogErr
+	}
 	return nil
 }
 
@@ -571,18 +586,19 @@ func (b *agentBackend) RefreshPermissions(ctx context.Context) error {
 // server running for days. It holds refreshMu. A read that fails keeps the last
 // catalog: the permission set above is what decides who may be used, and a
 // host this server cannot describe is simply not listed.
-func (b *agentBackend) refreshCatalog() {
+func (b *agentBackend) refreshCatalog() error {
 	if !b.stateKnown {
-		return
+		return nil
 	}
 	catalog, err := readAgentCatalogKeeping(b.options.StatePath, b.snapshot().hosts)
 	if err != nil {
 		if b.options.Log != nil {
 			fmt.Fprintf(b.options.Log, "motty mcp-serve: keeping the hosts read earlier: %v\n", err)
 		}
-		return
+		return err
 	}
 	b.view.Store(&catalog)
+	return nil
 }
 
 // closeUnpermitted closes a host that is no longer open to agents: its jobs and
@@ -639,11 +655,11 @@ func (b *agentBackend) finishClosing(dropped []*agentEntry) {
 
 // readAgentPermissions reads only the hosts the saved state opens to agents. It
 // is cheaper than the whole catalog: no identity key file is inspected.
-func readAgentPermissions(ctx context.Context, statePath string) (map[string]bool, error) {
+func readAgentPermissions(ctx context.Context, statePath, key string) (map[string]bool, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	raw, err := configstore.ReadLocal(ctx, statePath, configFormat, localKey)
+	raw, err := configstore.ReadLocal(ctx, statePath, configFormat, key)
 	if err != nil {
 		return nil, err
 	}
@@ -666,11 +682,12 @@ type agentEntry struct {
 	backend *agentBackend
 	host    Host
 
-	mu     sync.Mutex // guards everything below, and is held while dialing
-	conn   *sshconn.Conn
-	remote sftpclient.Remote
-	active int // calls using the connection
-	timer  *time.Timer
+	mu         sync.Mutex // guards everything below, and is held while dialing
+	conn       *sshconn.Conn
+	webAddress string
+	remote     sftpclient.Remote
+	active     int // calls using the connection
+	timer      *time.Timer
 	// revoked is set when the host was closed to agents while a call was using
 	// the connection; release drops it once that call is done.
 	revoked bool
@@ -780,6 +797,9 @@ func (b *agentBackend) acquire(ctx context.Context, handle string) (*agentEntry,
 	if err != nil {
 		return nil, err
 	}
+	if err := b.checkWebTarget(ctx, host); err != nil {
+		return nil, err
+	}
 	entry, err := b.entryFor(host)
 	if err != nil {
 		return nil, err
@@ -790,6 +810,12 @@ func (b *agentBackend) acquire(ctx context.Context, handle string) (*agentEntry,
 	// before dialing, so no connection is opened on a host that is now closed.
 	if !(*b.permitted.Load())[host.CatalogID] {
 		return nil, errAgentNoHost
+	}
+	if b.options.webToken != "" && entry.conn != nil && entry.webAddress != b.webTarget(host) {
+		if entry.active > 0 {
+			return nil, errWebTargetChanged
+		}
+		entry.drop()
 	}
 	if verified, ok := ctx.Value(agentCommandConnectionKey{}).(*sshconn.Conn); ok {
 		if entry.conn != verified || verified.Status().Phase != sshconn.PhaseConnected {
@@ -802,6 +828,9 @@ func (b *agentBackend) acquire(ctx context.Context, handle string) (*agentEntry,
 			return nil, err
 		}
 		entry.conn = conn
+		if b.options.webToken != "" {
+			entry.webAddress = b.webTarget(host)
+		}
 	}
 	entry.active++
 	entry.stopIdle()
@@ -1123,6 +1152,9 @@ func (s *agentSecrets) Get(name string) (string, bool, error) {
 // one-time code that is not saved, or a locked vault ends the attempt with a
 // message that says what to do in Motty.
 func (b *agentBackend) dial(ctx context.Context, host Host) (*sshconn.Conn, error) {
+	if err := b.checkWebTarget(ctx, host); err != nil {
+		return nil, err
+	}
 	secrets, err := b.openAgentVault()
 	if err == errAgentVaultLocked || err == errAgentVaultLegacy {
 		return nil, err
@@ -1349,6 +1381,11 @@ func (b *agentBackend) dispatch(agentGate gate.Gate, log *store.Store) func(cont
 		access := b.currentAccess()
 		call := agentGate
 		call.Mode = access.mode
+		if b.options.webToken != "" {
+			var targets approvedWebTargets
+			ctx = context.WithValue(ctx, webApprovalKey{}, &targets)
+			call.Approver = b.webApprover(raw, &targets)
+		}
 		result := gate.Result{Text: "tool is not enabled for this client", IsError: true, Denied: true}
 		if access.allows(name) {
 			result = call.Run(withCallAccess(ctx, access), name, raw)

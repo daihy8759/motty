@@ -125,8 +125,8 @@ var chineseLoginExpect = LoginExpectMessages{
 
 	StepTitleAdd:    "添加登录规则",
 	StepTitleEdit:   "编辑登录规则",
-	StepSummaryFmt:  "等待 %s → %s · %d 秒",
-	DelaySummaryFmt: " · +%d 毫秒",
+	StepSummaryFmt:  "等待 %s → %s，%d 秒",
+	DelaySummaryFmt: "，+%d 毫秒",
 	AskedSummary:    "运行时询问",
 	EnterSummary:    " ⏎",
 
@@ -172,8 +172,8 @@ var traditionalLoginExpect = LoginExpectMessages{
 
 	StepTitleAdd:    "新增登入規則",
 	StepTitleEdit:   "編輯登入規則",
-	StepSummaryFmt:  "等待 %s → %s · %d 秒",
-	DelaySummaryFmt: " · +%d 毫秒",
+	StepSummaryFmt:  "等待 %s → %s，%d 秒",
+	DelaySummaryFmt: "，+%d 毫秒",
 	AskedSummary:    "執行時詢問",
 	EnterSummary:    " ⏎",
 

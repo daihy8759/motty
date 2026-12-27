@@ -131,11 +131,12 @@ func verifyHostFormLayout(t *testing.T, state *State, driver *app.Driver) {
 	t.Helper()
 	editor := &state.editor
 	body := &editor.form.body
+	sections := editor.sectionTargets()
 	if !body.protocol.Valid() {
 		t.Fatal("the host form did not lay out its protocol row")
 	}
 	actual := renderedHostFormHeight(state)
-	if want := state.hostFormHeight(); !hostFormLayoutNear(actual, want) {
+	if want := state.hostFormHeight(sections); !hostFormLayoutNear(actual, want) {
 		t.Fatalf("rendered form height %.2f, hostFormHeight() %.2f", actual, want)
 	}
 
@@ -164,7 +165,7 @@ func verifyHostFormLayout(t *testing.T, state *State, driver *app.Driver) {
 				t.Fatal("open start folders section has no advanced section after it")
 			}
 			height := body.advanced.Rect().Y - top
-			if want := state.startFoldersHeight(); !hostFormLayoutNear(height, want) {
+			if want := state.startFoldersHeight(sections.folders); !hostFormLayoutNear(height, want) {
 				t.Fatalf("start folders height %.2f, startFoldersHeight() %.2f", height, want)
 			}
 		} else if !hostFormLayoutNear(body.advanced.Rect().Y-(header.Y+header.Height), advancedHeaderGap) {
@@ -175,12 +176,12 @@ func verifyHostFormLayout(t *testing.T, state *State, driver *app.Driver) {
 				t.Fatalf("start folders fields out of order: header %v local %v remote %v", header, local, remote)
 			}
 		}
-		addBand("start folders", top, top+state.startFoldersHeight())
+		addBand("start folders", top, top+state.startFoldersHeight(sections.folders))
 	}
 
 	if body.advanced.Valid() {
 		adv := body.advanced.Rect()
-		if want := state.advancedSectionHeight(); !hostFormLayoutNear(adv.Height, want) {
+		if want := state.advancedSectionHeight(sections.advanced); !hostFormLayoutNear(adv.Height, want) {
 			t.Fatalf("advanced section height %.2f, advancedSectionHeight() %.2f", adv.Height, want)
 		}
 		header := body.advancedHeader.Rect()
@@ -559,6 +560,7 @@ func TestHostFormLayoutSectionsDoNotOverlap(t *testing.T) {
 		t.Run(scenario.name, func(t *testing.T) {
 			state := newTestState(t, testOptions(t))
 			state.openHostDialog()
+			state.animationsOff = true
 			if scenario.configure != nil {
 				scenario.configure(&state.editor)
 			}
@@ -580,6 +582,7 @@ func TestHostFormLayoutSectionsDoNotOverlap(t *testing.T) {
 func TestHostFormAlgorithmChoiceSwitchesCustomRows(t *testing.T) {
 	state := newTestState(t, testOptions(t))
 	state.openHostDialog()
+	state.animationsOff = true
 	state.editor.advancedOpen = true
 	driver := modalEventDriverSize(t, state, hostFormLayoutWidth, hostFormLayoutHeight)
 	if err := driver.Paint(); err != nil {
@@ -647,6 +650,7 @@ func TestHostFormAlgorithmChoiceSwitchesCustomRows(t *testing.T) {
 func TestHostFormLayoutScrollsLoginExpectAddButtonIntoShortViewport(t *testing.T) {
 	state := newTestState(t, testOptions(t))
 	state.openHostDialog()
+	state.animationsOff = true
 	editor := &state.editor
 	editor.advancedOpen = true
 	editor.idleKeepAlive = idleKeepAliveFiveMinutes
