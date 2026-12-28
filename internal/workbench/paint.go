@@ -317,6 +317,7 @@ func (state *State) Paint(canvas *gfx.Canvas, size gfx.Size) {
 	state.viewport = size
 	state.measureTerminalCell(canvas)
 	state.measureCommandRows(canvas)
+	state.syncComposerHeight(canvas, size)
 	state.requestPasteFrames(canvas)
 	if session := state.fullscreenDesktop(); session != nil {
 		state.beginMenus()
@@ -912,8 +913,8 @@ func (state *State) scrollWindow(event gfx.ScrollEvent) gfx.EventResult {
 	if state.appAccessBlocked() {
 		return gfx.EventResult{Handled: true}
 	}
-	if state.hostGroupMenu {
-		// The move picker and its backdrop own the wheel over the host list.
+	if state.hostGroupMenu || state.snippetGroupPickerOpen() {
+		// Route hand-painted controls before the page can scroll behind them.
 		return state.Scroll(event)
 	}
 	if state.tabPickerOpen || state.aiMenuShown() || state.ai.panel.contextMenu.open {
@@ -1079,6 +1080,7 @@ func (state *State) declareShell() {
 		if state.terminalPage() {
 			state.declareWorkspacePanes()
 			state.declareRemoteLogs()
+			state.declareCommandComposer()
 			state.declareContextPanel()
 			state.declareHostsPanel()
 			state.declareMuxPanel()
@@ -1417,15 +1419,12 @@ func (state *State) declareWorkspaceTab(workspace layoutcore.WorkspaceInfo, widt
 	active := state.activeSection == sectionTerminal && state.deck.ActiveWorkspace() == workspace.ID
 	hovered := ui.Canvas().Hovered() == id || ui.Canvas().Hovered() == closeID
 	foreground := pal.muted
-	fill := pal.tab
-	switch {
-	case active:
-		fill, foreground = pal.tabActive, pal.text
-	case hovered:
-		fill, foreground = pal.tabHover, pal.text
+	if active || hovered {
+		foreground = pal.text
 	}
 	color := state.tabColor(workspace)
 	entry.tint = color
+	fill := tabBase(pal, id, active, hovered)
 	entry.base = fill
 	fill = tabFill(pal, fill, color, active)
 	edge := tabBorderColor(pal, color, active)
@@ -4307,7 +4306,7 @@ func (state *State) declareHostFormBody(title string, split, growingToFit bool) 
 	form.layoutAdvancedOpen = editor.advancedOpen
 	form.algoLayout = editor.algoMode
 	form.loginPasswordLayout = editor.loginPasswordShown()
-	form.loginPromptLayout = editor.loginPromptShown()
+	form.loginPromptLayout = state.hostLoginPromptShown()
 	*b = hostFormBody{}
 	// The page controls this form declared last paint are stale now; a box is
 	// valid only until the end of the paint that made it.

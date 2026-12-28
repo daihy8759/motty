@@ -338,6 +338,8 @@ type savedTransport struct {
 	// LoginCommand is the command lines an SSH host types into its shell after login.
 	LoginCommand       string `json:"login_command,omitempty"`
 	SetEnv             string `json:"set_env,omitempty"`
+	PromptUsername     bool   `json:"prompt_username,omitempty"`
+	SkipGlobalLogin    bool   `json:"skip_global_login,omitempty"`
 	LoginCommandPolicy string `json:"login_command_policy,omitempty"`
 	// LoginPrompt is the prompt pattern the login command waits for.
 	LoginPrompt string `json:"login_prompt,omitempty"`
@@ -535,6 +537,8 @@ func (host Host) transport() savedTransport {
 	transport.InteractiveOnly = host.InteractiveOnly
 	transport.SendLocale = host.SendLocale
 	transport.DeviceConsole = host.DeviceConsole
+	transport.PromptUsername = host.PromptUsername
+	transport.SkipGlobalLogin = host.SkipGlobalLogin
 	transport.LoginCommand = host.LoginCommand
 	transport.SetEnv = host.SetEnv
 	transport.LoginCommandPolicy = host.savedLoginCommandPolicy()
@@ -599,6 +603,8 @@ func (host *Host) applyTransport(transport savedTransport) bool {
 		host.AutoRecord = transport.AutoRecord
 		host.SixelMode = parseHostSixelMode(transport.Sixel)
 		host.LoginCommand = restoredLoginCommand(transport.LoginCommand)
+		host.PromptUsername = transport.PromptUsername
+		host.SkipGlobalLogin = transport.SkipGlobalLogin
 		host.applyLoginCommandPolicy(transport.LoginCommandPolicy)
 		host.LoginPrompt = restoredLoginPrompt(transport.LoginPrompt)
 		host.RemoteLogPaths = restoreRemoteLogPaths(transport.RemoteLogPaths)

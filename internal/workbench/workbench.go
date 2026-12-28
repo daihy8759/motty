@@ -322,6 +322,7 @@ var (
 	hitSettingsSixelCompatMode          = tree.ID(settingsHits, "settings-sixel-compat-mode")
 	hitSettingsShellIntegration         = tree.ID(settingsHits, "settings-shell-integration")
 	hitSettingsWordWrap                 = tree.ID(settingsHits, "settings-word-wrap")
+	hitSettingsKeepMargins              = tree.ID(settingsHits, "settings-keep-margins")
 	hitSettingsLatencyToggle            = tree.ID(settingsHits, "settings-latency")
 	hitSettingsLinkDetect               = tree.ID(settingsHits, "settings-link-detect")
 	hitSettingsLinkPlainClick           = tree.ID(settingsHits, "settings-link-plain-click")
@@ -639,18 +640,11 @@ type State struct {
 	// saveRetrying is set while a conflicted save refreshes and retries, so the
 	// refresh's own save does not start a second round.
 	saveRetrying bool
-	// config is the store the configuration lives in, and configBase what this
-	// window last read from or wrote to it.
-	config         *configstore.Store
-	configBase     *configBase
-	configDefaults configDefaults
+	persisted    persisted
+	persist      persistQueue
 	// pristine is what a state with nothing saved holds, read before any profile
 	// is: the values Restore defaults puts back.
 	pristine savedState
-	// lastSaved is the last state written, to skip a save that would write the
-	// same bytes. hasSaved tells a zero value from no save yet.
-	lastSaved savedState
-	hasSaved  bool
 	// syncDelay and syncRetryBase are how long a change and a failed sync wait
 	// before the next sync; syncPending says the start-up sync is still due.
 	syncDelay, syncRetryBase time.Duration
@@ -1134,6 +1128,7 @@ type State struct {
 	defaultSSHUsername    string
 	sshUsernameField      ui.Field
 	sshPromptUsername     bool
+	globalLoginCommand    string
 	sshHostDefaults       newSSHHostDefaults
 	closeOnEnd            closeOnEndPolicy
 	restoreConnect        restoreConnectPolicy
@@ -1446,9 +1441,10 @@ type State struct {
 	empty emptyStateUI
 	// sectionBodies are the catalog sections' declared slots, painted once the
 	// workbench page has laid them out.
-	sectionBodies      sectionBodies
-	terminalPad        terminalPad
-	terminalBottomRows int
+	sectionBodies       sectionBodies
+	terminalPad         terminalPad
+	terminalBottomRows  int
+	terminalKeepMargins bool
 	// terminalGutter is the per-line number/time strip and terminalGutterMillis
 	// adds milliseconds to its timestamps; wallClock overrides the unix
 	// millisecond time source it stamps lines with.
@@ -1737,7 +1733,7 @@ func (state *State) Close() {
 	state.keepAwakeForDesktop(false)
 	state.flushNoteDraft()
 	state.noteActiveLocalDirectory()
-	state.save()
+	_ = state.saveWithResult()
 	state.closeNoteWatches()
 	state.notes.clearNotePreview()
 	for id := range state.noteSidebars {
@@ -1793,8 +1789,8 @@ func (state *State) Close() {
 	state.closeAI()
 	state.closeHistory()
 	state.stopSyncTimer()
-	if state.config != nil {
-		state.config.Close()
+	if state.hasStore() {
+		state.store().Close()
 	}
 	state.dropExternalEdits(0)
 	for index := range state.sessions {
@@ -1992,9 +1988,9 @@ func (state *State) loadApplicationProfile() {
 	// opened while it is on must still restore its own page to the default off
 	// state, not capture the shared value as that window's default.
 	state.pristine.ConnectionDebugLog = false
-	state.configDefaults = defaultsOf(state.pristine)
+	state.persisted.defaults = defaultsOf(state.pristine)
 	config, saved, configBase, report, err := state.openProfile()
-	state.config, state.configBase = config, configBase
+	state.persisted.store, state.persisted.base = config, configBase
 	if config != nil && state.secrets.vault != nil {
 		state.secrets.vault.SetStamper(func() (string, error) {
 			stamp, err := config.NextStamp()
@@ -2189,6 +2185,11 @@ func (state *State) EditorFor(hit gfx.ID) *text.Editor {
 	if state.noteExit != nil {
 		return nil
 	}
+	if hit.Scope() == hitComposeInput && state.commands.composer.open && state.modal == modalNone {
+		if s := state.composerSession(); s != nil && hit == hitComposeInput.At(int(s.ID)) && s.term.commandDraft != nil {
+			return s.term.commandDraft.GetEditor()
+		}
+	}
 	if hit == hitWorkspaceInlineField && state.workspaceCommandEdit.template != "" && state.modal == modalNone && state.activeSection == sectionWorkspaces {
 		return &state.workspaceCommandEdit.editor
 	}
@@ -2251,6 +2252,8 @@ func (state *State) EditorFor(hit gfx.ID) *text.Editor {
 				return &state.snippets.inline.name
 			case hitSnippetInlineCommand:
 				return &state.snippets.inline.command
+			case hitSnippetInlineNote:
+				return &state.snippets.inline.note
 			case hitSnippetInlineGroup:
 				return &state.snippets.inline.groupPicker.Query
 			}
@@ -2294,7 +2297,7 @@ func (state *State) EditorFor(hit gfx.ID) *text.Editor {
 		if hit == hitDialogLoginPassword && state.editor.loginPasswordShown() {
 			return &state.editor.loginPassword
 		}
-		if hit == hitDialogLoginPrompt && state.editor.loginPromptShown() {
+		if hit == hitDialogLoginPrompt && state.hostLoginPromptShown() {
 			return &state.editor.loginPrompt
 		}
 		if hit == hitDialogOTP && state.editor.protocol.supportsPasswordTOTP() {
@@ -2901,6 +2904,12 @@ func (state *State) click(id gfx.ID, feedback bool) {
 		return
 	}
 	if state.clickFindPreferences(id) || state.clickTerminalFind(id) {
+		return
+	}
+	if id == hitComposeToggle {
+		if state.modal == modalNone && state.composerSession() != nil {
+			state.toggleComposer()
+		}
 		return
 	}
 	if id == hitTerminalSnippets {
@@ -4470,6 +4479,9 @@ func (state *State) Key(event gfx.KeyEvent) (outcome gfx.EventResult) {
 		}
 	}
 	if state.modal == modalNone && state.terminalPage() {
+		if event.Target.Scope() == hitComposeInput {
+			return state.composerKey(event)
+		}
 		if view := state.workspaceRemoteLogs(state.deck.ActiveWorkspace()); view != nil && view.formMode == remoteLogFormNone {
 			if event.Target == hitRemoteLogOutput {
 				if event.Key == gfx.KeyEscape && !event.Repeat && !view.selection.Empty() {
@@ -5063,14 +5075,14 @@ func (state *State) newHostSession(host Host) *Session {
 }
 
 func (state *State) createHostSession(host Host, address string) *Session {
-	return state.createHostSessionWithConnection(host, address, nil, "", nil)
+	return state.createHostSessionWithConnection(host, address, nil, "", nil, nil)
 }
 
-func (state *State) createHostSessionWithConnection(host Host, address string, conn Connection, command string, relay *notifyRelay) *Session {
-	return state.createHostSessionWithDirectory(host, address, conn, command, relay, "")
+func (state *State) createHostSessionWithConnection(host Host, address string, conn Connection, command string, relay *notifyRelay, pending *boundSnippet) *Session {
+	return state.createHostSessionWithDirectory(host, address, conn, command, relay, "", pending)
 }
 
-func (state *State) createHostSessionWithDirectory(host Host, address string, conn Connection, command string, relay *notifyRelay, directory string) *Session {
+func (state *State) createHostSessionWithDirectory(host Host, address string, conn Connection, command string, relay *notifyRelay, directory string, pending *boundSnippet) *Session {
 	if host.Protocol == protocolFTP {
 		state.openHostSFTPWindow(host)
 		return nil
@@ -5118,6 +5130,7 @@ func (state *State) createHostSessionWithDirectory(host Host, address string, co
 	session.duplicateReturnWorkspace = duplicate.workspace
 	session.mcpDuplicate = duplicate.request
 	session.localLaunchCommand = localCommand
+	session.pendingSnippet = pending
 	if command != "" && sudo {
 		session.containerSudo, session.containerSudoPassword = true, sudoPassword
 	}

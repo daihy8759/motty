@@ -234,7 +234,7 @@ func TestSavingOneHostKeepsEveryOtherEncodedRecord(t *testing.T) {
 	state.save()
 	pointers := func() map[string]uintptr {
 		out := map[string]uintptr{}
-		for key, payload := range state.configBase.payloads {
+		for key, payload := range state.base().payloads {
 			if key.Kind == kindHost {
 				out[key.ID] = reflect.ValueOf(payload).Pointer()
 			}
@@ -347,14 +347,14 @@ func TestAFailedHostSaveIsWrittenByTheRetry(t *testing.T) {
 	if !ok {
 		t.Fatal("no hosts entity")
 	}
-	base := state.configBase
+	base := state.base()
 	nextOrd := base.maxOrd
-	if _, _, err := appendEntityEntries(nil, base, state.configDefaults, entity, snapshot.Hosts, nextOrd); err != nil {
+	if _, _, err := appendEntityEntries(nil, base, state.persisted.defaults, entity, snapshot.Hosts, nextOrd); err != nil {
 		t.Fatal(err)
 	}
 	// The first attempt was not committed; the base still describes the old
 	// records. The retry must not take the stale payload from it.
-	retry, _, err := appendEntityEntries(nil, base, state.configDefaults, entity, snapshot.Hosts, nextOrd)
+	retry, _, err := appendEntityEntries(nil, base, state.persisted.defaults, entity, snapshot.Hosts, nextOrd)
 	if err != nil {
 		t.Fatal(err)
 	}

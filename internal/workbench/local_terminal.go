@@ -300,7 +300,7 @@ func (state *State) openLocalTerminalWith(shell localshell.Choice) *Session {
 
 func (state *State) openLocalTerminalAt(directory string) *Session {
 	host := localHost(state.messages.LocalTerminalTitle)
-	return state.createHostSessionWithDirectory(host, host.Address, nil, "", nil, directory)
+	return state.createHostSessionWithDirectory(host, host.Address, nil, "", nil, directory, nil)
 }
 
 // defaultLocalShellFallbacks lists alternative local shells to try when the

@@ -86,7 +86,7 @@ func TestLegacyWorkspaceTemplateDoesNotBlockSavingOrLaunching(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if _, err := initial.config.Commit(configstore.Change{Put: []configstore.Entry{{
+				if _, err := initial.store().Commit(configstore.Change{Put: []configstore.Entry{{
 					Kind: kindWorkspaceTemplate, ID: template.ID, Payload: recordPayloadJSON(t, 1, raw),
 				}}}); err != nil {
 					t.Fatal(err)
@@ -96,9 +96,8 @@ func TestLegacyWorkspaceTemplateDoesNotBlockSavingOrLaunching(t *testing.T) {
 					t.Fatalf("restored templates = %+v", state.templates)
 				}
 				state.activeSection = sectionWorkspaces
-				state.hasSaved = incremental
 				if incremental {
-					state.lastSaved = state.snapshot()
+					state.recordSaved(state.snapshot())
 				}
 				switch action {
 				case "create":
@@ -134,7 +133,7 @@ func TestLegacyWorkspaceTemplateDoesNotBlockSavingOrLaunching(t *testing.T) {
 					!restored.workspaceManaged(restored.deck.ActiveWorkspace())) {
 					t.Fatal("launched workspace did not survive a restart")
 				}
-				records, err := state.config.Records()
+				records, err := state.store().Records()
 				if err != nil {
 					t.Fatal(err)
 				}

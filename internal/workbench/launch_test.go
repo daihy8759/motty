@@ -619,7 +619,7 @@ func TestTrayIconChoiceSurvivesTheIncrementalSavesOfARunningWindow(t *testing.T)
 	options.SetTrayIcon = func(bool) {}
 	state := newTestState(t, options)
 	state.save() // the start-up save every real window makes first
-	if !state.hasSaved {
+	if !state.hasSaved() {
 		t.Fatal("the start-up save did not land")
 	}
 	openGeneralSettings(state)

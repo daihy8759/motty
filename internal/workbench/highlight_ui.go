@@ -795,8 +795,9 @@ func (state *State) restoreTerminalTools(saved savedState) {
 	for _, entry := range saved.Snippets {
 		clean := snippet{
 			recordID: entry.RecordID, Name: cleanSnippetText(entry.Name, maxSnippetName),
-			Command: cleanSnippetCommand(entry.Command, maxSnippetCommand),
-			Run:     entry.Run, Background: entry.Background, Lines: entry.Lines, NoBarHint: entry.NoBarHint,
+			Command: cleanSnippetMultiline(entry.Command, maxSnippetCommand),
+			Note:    cleanSnippetMultiline(entry.Note, maxSnippetCommand),
+			Run:     entry.Run, Background: entry.Background, Lines: entry.Lines, NoBarHint: entry.NoBarHint, BoundHost: entry.BoundHost,
 			Group: restoreSnippetGroup(entry.Group), Icon: snippetIconFrom(entry.Icon),
 		}
 		if clean.Name == "" || clean.Command == "" {
@@ -827,6 +828,7 @@ func (state *State) restoreTerminalTools(saved savedState) {
 		}
 	}
 	state.refreshSnippets()
+	state.commands.composer.open = saved.ComposerShown
 	state.commands.shown = saved.CommandsShown
 	state.commands.sidebarLeft = saved.CommandsSidebarLeft
 	state.commands.placement = commandsPlacementBottom

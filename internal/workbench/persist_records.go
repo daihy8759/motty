@@ -208,8 +208,8 @@ func snippetRecordFits(entry snippet, order int) bool {
 // platform, so another platform reads it as its own.
 func (entry snippet) saved(order int) savedSnippet {
 	saved := savedSnippet{
-		RecordID: entry.recordID, Name: entry.Name, Command: entry.Command,
-		Run: entry.Run, Background: entry.Background, Lines: entry.Lines, NoBarHint: entry.NoBarHint,
+		RecordID: entry.recordID, Name: entry.Name, Command: entry.Command, Note: entry.Note,
+		Run: entry.Run, Background: entry.Background, Lines: entry.Lines, NoBarHint: entry.NoBarHint, BoundHost: entry.BoundHost,
 		Group: entry.Group, Icon: entry.Icon.saved(), Order: order,
 	}
 	if entry.Shortcut.Valid() {
@@ -368,6 +368,7 @@ var syncedSettings = map[string]bool{
 	"custom_schemes":                  true,
 	"terminal_padding":                true,
 	"linux_ssh_bottom_rows":           true,
+	"terminal_keep_margins":           true,
 	"terminal_gutter":                 true,
 	"terminal_gutter_millis":          true,
 	"terminal_word_wrap_off":          true,
@@ -1343,6 +1344,10 @@ func (base *configBase) acceptLocal(entries []configstore.Entry, local localWrit
 		base.opaque = next
 	}
 	base.payloads, base.ords = payloads, ords
+	base.acceptDeviceValues(local)
+}
+
+func (base *configBase) acceptDeviceValues(local localWrite) {
 	base.local = local.state
 	if local.windowName != "" {
 		base.window = local.window
@@ -1596,8 +1601,14 @@ func mergeSFTPLastDirectories(current, next []byte) ([]byte, error) {
 // base describe them. It is the second half of a save, shared by the full
 // encoder and the hosts-only shortcut.
 func writeEntries(store *configstore.Store, base *configBase, entries []configstore.Entry, local localWrite, expected ...configstore.Key) (shared bool, err error) {
-	base.stored = false
 	puts, deletes := base.diff(entries)
+	return writeDelta(store, base, entries, puts, deletes, local, expected...)
+}
+
+// Local-only changes have no puts or deletes. Preserve record maps and opaque
+// fields verbatim instead of enumerating the catalog for every tab switch.
+func writeDelta(store *configstore.Store, base *configBase, entries, puts []configstore.Entry, deletes []configstore.Key, local localWrite, expected ...configstore.Key) (shared bool, err error) {
+	base.stored = false
 	change := configstore.Change{Writer: configWriter(), Delete: deletes, Expected: map[configstore.Key][]byte{}}
 	for _, key := range expected {
 		change.Expected[key] = base.payloads[key]
@@ -1726,7 +1737,11 @@ func writeEntries(store *configstore.Store, base *configBase, entries []configst
 			}
 		}
 	}
-	base.acceptLocal(entries, local)
+	if len(puts) == 0 && len(deletes) == 0 {
+		base.acceptDeviceValues(local)
+	} else {
+		base.acceptLocal(entries, local)
+	}
 	base.developmentDamaged = false
 	return changesSyncedRecords(puts, deletes), nil
 }

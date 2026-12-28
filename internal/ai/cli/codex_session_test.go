@@ -1091,7 +1091,7 @@ func upstreamCodexHelperCommand(t *testing.T, mode, logPath string) command {
 	return command{
 		program: exe,
 		args:    []string{"-test.run=^TestCodexUpstreamAppServerHelper$", "--", mode},
-		env:     []string{"MOTTY_TEST_CODEX_APPSERVER=1", "MOTTY_CODEX_LOG=" + logPath},
+		env:     []string{"MOTTY_TEST_CODEX_APPSERVER=1", "MOTTY_CODEX_LOG=" + logPath, "GORACE=atexit_sleep_ms=0"},
 	}
 }
 
