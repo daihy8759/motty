@@ -14,10 +14,7 @@ import (
 
 // hostFormLayoutWindow 尺寸足够高，即使 SSH 高级选项和空闲保活行全部展开，
 // 整个主机表单也能完整落在对话框内，不会被滚动裁剪控件。
-const (
-	hostFormLayoutWidth  = 1200
-	hostFormLayoutHeight = 3400
-)
+const ()
 
 func hostFormLayoutNear(got, want float32) bool {
 	return math.Abs(float64(got-want)) <= 0.01
@@ -136,8 +133,14 @@ func verifyHostFormLayout(t *testing.T, state *State, driver *app.Driver) {
 		t.Fatal("the host form did not lay out its protocol row")
 	}
 	actual := renderedHostFormHeight(state)
-	if want := state.hostFormHeight(sections); !hostFormLayoutNear(actual, want) {
-		t.Fatalf("rendered form height %.2f, hostFormHeight() %.2f", actual, want)
+	// 与 declareHostFormBody 传入 hostFormHeight 的 split 与 availWidth 口径一致。
+	split := body.protocol.Rect().Height == 0 // split 模式协议行位于侧栏，内容列为 0 高占位
+	availWidth := max(editor.form.layoutBody.Width-8, 0)
+	if state.hostFormHeight(sections, split, availWidth) > editor.form.layoutBody.Height {
+		availWidth = max(availWidth-12, 0)
+	}
+	if want := state.hostFormHeight(sections, split, availWidth); !hostFormLayoutNear(actual, want) {
+		t.Fatalf("rendered form height %.2f, hostFormHeight() %.2f (split=%v, availWidth=%.1f)", actual, want, split, availWidth)
 	}
 
 	var bands []layoutBand
@@ -200,10 +203,12 @@ func verifyHostFormLayout(t *testing.T, state *State, driver *app.Driver) {
 				t.Fatalf("closed advanced header bottom gap %.2f, want %d", adv.Y+adv.Height-(header.Y+header.Height), advancedHeaderGap)
 			}
 		} else {
-			if editor.protocol == protocolSSH {
+			if editor.protocol.usesSSH() {
+				// 合并后 SSH/SFTP 的传输、代理、跳板与登录步骤行排在算法行上方。
 				slot := editor.form.algoBody.algo.Rect()
-				if !hostFormLayoutNear(slot.Y, header.Y+header.Height+advancedHeaderGap) {
-					t.Fatalf("first advanced row starts at %.2f, want %.2f under the header", slot.Y, header.Y+header.Height+advancedHeaderGap)
+				wantSlotY := header.Y + header.Height + advancedHeaderGap + state.hostConnectionOptionsHeight()
+				if !hostFormLayoutNear(slot.Y, wantSlotY) {
+					t.Fatalf("algorithm choice starts at %.2f, want %.2f under connection options", slot.Y, wantSlotY)
 				}
 			}
 			idle := &editor.form.idleBody
@@ -564,7 +569,9 @@ func TestHostFormLayoutSectionsDoNotOverlap(t *testing.T) {
 			if scenario.configure != nil {
 				scenario.configure(&state.editor)
 			}
-			driver := modalEventDriverSize(t, state, hostFormLayoutWidth, hostFormLayoutHeight)
+			// 使用非 split 的高视口：split 表单固定 510px 滚动视口会裁剪超出部分的 painted hit，
+			// 而这里检查的是完整表单行的几何与命中框关系。
+			driver := modalEventDriverSize(t, state, hostSplitMinViewport-1, 6000)
 			if err := driver.Paint(); err != nil {
 				t.Fatal(err)
 			}
@@ -584,7 +591,7 @@ func TestHostFormAlgorithmChoiceSwitchesCustomRows(t *testing.T) {
 	state.openHostDialog()
 	state.animationsOff = true
 	state.editor.advancedOpen = true
-	driver := modalEventDriverSize(t, state, hostFormLayoutWidth, hostFormLayoutHeight)
+	driver := modalEventDriverSize(t, state, hostSplitMinViewport-1, 6000)
 	if err := driver.Paint(); err != nil {
 		t.Fatal(err)
 	}

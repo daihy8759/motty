@@ -653,8 +653,8 @@ func (state *State) paintHelpIcon(canvas *gfx.Canvas, id gfx.ID, hint string, bo
 func (state *State) paintHighlightSettings(page *settingsPage) {
 	m := state.messages.Tools
 	page.group(m.HighlightGroup, func() {
-		page.toggleRow(m.HighlightEnabled, m.HighlightEnabledDescription, !state.highlighting.off, hitSettingsHighlightToggle)
-		page.actionRow(m.HighlightRules, fmt.Sprintf(state.messages.RuleManagement.CountFmt, len(state.highlighting.rules)), false,
+		page.toggleRow(m.HighlightEnabled, "", !state.highlighting.off, hitSettingsHighlightToggle)
+		page.valueActionRow(m.HighlightRules, "", fmt.Sprintf(state.messages.RuleManagement.CountFmt, len(state.highlighting.rules)), false,
 			components.ButtonAction{ID: hitSettingsHighlightManage, Label: state.messages.RuleManagement.Manage, Variant: components.ButtonDefault})
 	})
 }
@@ -765,11 +765,19 @@ func (state *State) restoreTerminalTools(saved savedState) {
 	state.snippets.list = state.snippets.list[:0]
 	state.snippets.customGroups = state.snippets.customGroups[:0]
 	clear(state.snippets.groupColors)
+	state.snippets.groups = state.snippets.groups[:0]
+	state.snippets.created = make(map[string]int, len(saved.Snippets))
+	for _, entry := range saved.Snippets {
+		if entry.RecordID != "" {
+			state.snippets.created[entry.RecordID] = len(state.snippets.created)
+		}
+	}
 	for _, group := range saved.SnippetGroups {
 		clean := restoreSnippetGroup(group.Name)
 		if clean == "" {
 			continue
 		}
+		state.snippets.groups = append(state.snippets.groups, clean)
 		if color, ok := normalizeHostColor(group.Color); ok && color != "" {
 			state.snippets.setGroupColor(clean, color)
 		}
@@ -827,6 +835,7 @@ func (state *State) restoreTerminalTools(saved savedState) {
 			}
 		}
 	}
+	state.commands.pins.ids = slices.Clone(saved.ComposerPins)
 	state.refreshSnippets()
 	state.commands.composer.open = saved.ComposerShown
 	state.commands.shown = saved.CommandsShown
@@ -838,6 +847,13 @@ func (state *State) restoreTerminalTools(saved savedState) {
 	state.commands.sort = commandsSortFromString(saved.CommandsSort)
 	state.commands.width = saved.CommandsWidth
 	state.commands.rows = saved.CommandsRows
+	state.commands.hostGroups = make(map[string]string)
+	for id, group := range saved.CommandsHostGroups {
+		if id != "" && validSnippetGroup(group) {
+			state.commands.hostGroups[id] = normalizeSnippetGroupPath(group)
+		}
+	}
+	state.reconcileCommandHostGroups()
 	state.commands.hiddenGroups = make(map[string]bool)
 	for _, group := range saved.CommandsHiddenGroups {
 		if group == "" {

@@ -51,17 +51,21 @@ type routePrompt struct {
 	reply                 chan routeReply
 	run                   *aiRun
 }
+type aiConversationRoutes struct {
+	session    routeSession
+	retry      *aiPendingRun
+	retryAfter time.Time
+	pending    *routePrompt
+	unbound    map[int64]bool
+}
+
 type aiRouting struct {
 	routeData
-	session         routeSession
-	retry           *aiPendingRun
-	retryAfter      time.Time
-	pending         *routePrompt
+	*aiConversationRoutes
 	loaded          bool
 	raw             string
 	revision        uint64
 	nextRefresh     time.Time
-	unbound         map[int64]bool
 	probing         map[routeModel]bool
 	unavailable     map[routeModel]bool
 	probeGeneration int
@@ -299,7 +303,7 @@ func (s *State) routeRetry(run *aiRun, initial routeModel) func(context.Context,
 		src := current
 
 		result := make(chan routeReply, 1)
-		if !s.aiPost(func(st *State) {
+		if !s.aiPostRun(run, func(st *State) {
 			st.loadRoutes()
 			a := &st.ai
 			r := &a.routes
@@ -326,7 +330,7 @@ func (s *State) routeRetry(run *aiRun, initial routeModel) func(context.Context,
 				reason = fmt.Sprintf("HTTP %d", f.HTTP)
 			}
 			if rule != "" {
-				reason += " · " + rule
+				reason += " (" + rule + ")"
 			}
 			var cooldown time.Duration
 			if p.Cool && minutes > 0 {
@@ -386,7 +390,7 @@ func (s *State) routeRetry(run *aiRun, initial routeModel) func(context.Context,
 }
 func (s *State) routeStartCountdown(q *routePrompt) {
 	a := &s.ai
-	if !s.aiPanelVisible() || a.panel.history {
+	if a.aiConversation != a.selected || !s.aiPanelVisible() || a.panel.history {
 		q.manualReason = s.noteText("Panel not active", "对话面板未显示，请手动确认", "Панель чата неактивна")
 	} else if q.manualReason = s.routeAutoBlock(); q.manualReason == "" {
 		q.remaining = max(1, a.routes.Policy.Delay)
@@ -443,7 +447,7 @@ func (s *State) routeProbe(m routeModel) {
 			if r.probeGeneration != generation {
 				return
 			}
-			if current, ok := st.routeTarget(m); !ok || current != p {
+			if current, ok := st.routeTarget(m); !ok || !sameProvider(current, p) {
 				return
 			}
 			success := res.Status == probe.StatusSuccess
@@ -567,4 +571,14 @@ func (s *State) routeIdle() {
 		s.routeAccept(q, true)
 	}
 	return
+}
+
+// sameProvider reports whether two provider records describe the same
+// connection. The Headers slice cannot compare with ==.
+func sameProvider(a, b store.Provider) bool {
+	return a.ID == b.ID && a.Name == b.Name && a.Kind == b.Kind && a.BaseURL == b.BaseURL &&
+		a.ModelsURL == b.ModelsURL && a.ProxyURL == b.ProxyURL && a.CLIPath == b.CLIPath &&
+		a.AuthStyle == b.AuthStyle && a.APIFormat == b.APIFormat &&
+		a.HasKey == b.HasKey && a.HasProxyPassword == b.HasProxyPassword && a.HasHeaderValues == b.HasHeaderValues && a.Enabled == b.Enabled &&
+		slices.Equal(a.Headers, b.Headers)
 }

@@ -200,7 +200,7 @@ func TestAGatewayThatLooksLikeOpenSSHIsRecognizedByItsProbeRefusal(t *testing.T)
 					t.Fatalf("the gateway's shell did not start: %v", err)
 				}
 				if test.integrate {
-					if _, err := h.conn.UploadIntegration(context.Background(), "/bin/bash", "integration", ""); err == nil {
+					if _, err := h.conn.UploadIntegration(context.Background(), "/bin/bash", "integration", "", ""); err == nil {
 						t.Fatal("a gateway that ends the transport started shell integration")
 					}
 				} else {

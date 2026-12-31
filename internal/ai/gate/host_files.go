@@ -173,15 +173,18 @@ func (g Gate) runHostTool(ctx context.Context, name string, raw []byte) (Result,
 			summary = "cd -- " + shellQuote(args.Cwd) + " && " + args.Command
 		}
 		ctx, assessment := g.assessCommand(ctx, args.Session, summary)
-		if denied := g.ask(ctx, name, tools.Exec, args.Session, summary, assessment); denied != nil {
+		if denied := g.askCommand(ctx, name, args.Session, args.Command, summary, assessment); denied != nil {
 			return *denied, true
 		}
 		result, runErr := execute(ctx, args)
+		if errors.Is(runErr, ErrCommandBlocked) || errors.Is(runErr, ErrInvalidCommandBlocklist) {
+			return failure(runErr), true
+		}
 		exitCode := 0
 		if result.ExitCode != nil {
 			exitCode = *result.ExitCode
 		}
-		text := formatExec(ExecResult{Output: result.Output, ExitCode: exitCode, Truncated: result.Truncated, TimedOut: result.TimedOut})
+		text := g.formatExec(ExecResult{Output: result.Output, ExitCode: exitCode, Truncated: result.Truncated, TimedOut: result.TimedOut})
 		if runErr != nil {
 			result.Error = runErr.Error()
 			text = result.Output + "\n[error: " + runErr.Error() + "]"
