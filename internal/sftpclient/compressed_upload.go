@@ -514,7 +514,9 @@ func (worker *Worker) transferArchive(client transferRemote, next request, gener
 	if !worker.preserveTimes() {
 		flags += "m"
 	}
-	if err := command(ctx, "cd "+quoted+" && tar "+flags+"f upload.tar.gz"); err != nil {
+	// A verbose tar can list enough names to exceed the SSH output limit.
+	// Only its exit status matters for extraction.
+	if err := command(ctx, "cd "+quoted+" && tar "+flags+"f upload.tar.gz >/dev/null"); err != nil {
 		if errors.Is(err, ErrCanceled) {
 			return uploaded, false, err
 		}
@@ -607,7 +609,7 @@ func archiveDestination(client transferRemote, name string, source os.FileInfo, 
 	switch {
 	case info.Mode()&os.ModeSymlink != 0:
 		return nil, fmt.Errorf("%w: %s", ErrSymbolicLink, name)
-	case info.IsDir() != source.IsDir() || (!info.IsDir() && !info.Mode().IsRegular()) || (info.IsDir() && policy == ExistingFail):
+	case info.IsDir() != source.IsDir() || (!info.IsDir() && !info.Mode().IsRegular()):
 		return nil, &ConflictError{Path: name}
 	case policy == ExistingFail:
 		return nil, &ConflictError{Path: name, source: source, destination: info}
@@ -625,7 +627,7 @@ func (worker *Worker) publishArchive(client transferRemote, dest, payload string
 		return worker.finalizeUpload(generation, id, "rename", func() error { return client.Rename(payload, dest) })
 	}
 	if info.IsDir() {
-		return &ConflictError{Path: dest}
+		return &ConflictError{Path: dest, source: info, destination: existing}
 	}
 	if policy == ExistingSkip {
 		skipped.Files++

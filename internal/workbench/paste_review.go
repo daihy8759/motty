@@ -46,7 +46,7 @@ const (
 
 func (state *State) paintPasteLineDelaySetting(page *settingsPage) {
 	m := state.messages.PasteReview
-	page.lineWith(m.Interval, m.IntervalDescription, 110, func() {
+	page.lineWith(m.Interval, "", 110, func() {
 		state.pasteLineDelayEdit.declare(hitSettingsPasteLineDelayValue, m.Interval, 110, state.pasteLineDelayMS, 9)
 	})
 }
@@ -115,9 +115,13 @@ func (state *State) reviewTerminalPaste(session *Session, value string) bool {
 // terminal has been replaced, disconnected or ended since the dialog opened.
 func (state *State) pasteReviewSession() *Session {
 	review := &state.pasteReview
-	session, ok := state.sessionByIDPointer(review.sessionID)
-	if !ok || session.term == nil || session.term != review.owner ||
-		session.term.folderToken != review.token || session.term.shell == nil || session.term.ended {
+	return state.livePasteSession(review.sessionID, review.owner, review.token)
+}
+
+func (state *State) livePasteSession(id uint32, owner *terminal, token string) *Session {
+	session, ok := state.sessionByIDPointer(id)
+	if !ok || owner == nil || session.term != owner ||
+		owner.folderToken != token || owner.shell == nil || owner.ended {
 		return nil
 	}
 	return session
@@ -357,7 +361,7 @@ func (state *State) confirmPasteWhole() {
 	state.closeModal()
 	if compose {
 		if session == state.composerSession() {
-			state.sendDraft(session, payload)
+			state.sendDraft(session, payload, 0)
 		} else {
 			state.status = state.messages.PasteReview.Stale
 		}
@@ -461,10 +465,18 @@ func (state *State) pasteReviewKey(event gfx.KeyEvent) (gfx.EventResult, bool) {
 // only the unsent lines, leaving the foreground program alone.
 func (state *State) declarePasteStop(session *Session, width, top float32) {
 	q := &session.term.pasteQueue
-	if !q.active || !q.waitForPrompt {
+	if !q.active || !q.waitForPrompt && q.draft == "" {
 		return
 	}
-	label := fmt.Sprintf(state.messages.PasteReview.StopFmt, q.next, len(q.lines))
+	m := state.messages.PasteReview
+	format := m.StopFmt
+	if q.draft != "" {
+		if state.composerSession() == session && state.composerHeight(state.viewport) > 0 {
+			return
+		}
+		format = m.StopCommandFmt
+	}
+	label := fmt.Sprintf(format, q.next, len(q.lines))
 	ui.Button(label).XSmall().Secondary().Hit(hitPasteStop.At(int(session.ID)), label).
 		Absolute().Top(top + 6).Right(12).MaxWidth(max(0, width-18))
 }
@@ -474,9 +486,15 @@ func (state *State) clickPasteStop(id gfx.ID) bool {
 	if !ok {
 		return false
 	}
-	if session, found := state.sessionByIDPointer(uint32(index)); found && session.term != nil && session.term.pasteQueue.waitForPrompt {
-		state.cancelPasteQueue(session.term)
-		state.pendingFocus = state.activeTerminalFocusHit()
+	if session, found := state.sessionByIDPointer(uint32(index)); found && session.term != nil {
+		q := &session.term.pasteQueue
+		if q.active && (q.waitForPrompt || q.draft != "") {
+			state.pendingFocus = state.activeTerminalFocusHit()
+			if q.draft != "" && state.commands.composer.open && state.composerSession() == session {
+				state.pendingFocus = hitComposeInput.At(int(session.ID))
+			}
+			state.cancelPasteQueue(session.term)
+		}
 	}
 	return true
 }

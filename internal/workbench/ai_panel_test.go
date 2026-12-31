@@ -3,6 +3,7 @@ package workbench
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -300,4 +301,83 @@ func pumpWindow(t *testing.T, state *State, done func() bool) {
 func nextFrameAfterPaint(state *State) (time.Duration, bool) {
 	canvas, _ := paintAt(state, panelWide)
 	return canvas.NextFrame()
+}
+
+// TestAIPanelDeleteConversationEntries 覆盖删除历史列表中仅数据库记录（live == nil）、
+// 当前已保存会话以及后台 live 会话三条路径，确保无 live 实例时不发生空指针解引用。
+func TestAIPanelDeleteConversationEntries(t *testing.T) {
+	state, _ := panelState(t, quietModel{})
+	db, err := state.aiStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	savedOnly, err := db.CreateConversation("saved only", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	currentSaved, err := db.CreateConversation("current saved", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	backgroundSaved, err := db.CreateConversation("background saved", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 当前选中会话未落盘（conv == 0 或另一个 ID），确保删除仅数据库记录时不会误清当前会话。
+	state.ai.selected.conv = 0
+	state.aiPanelLoadHistory()
+	entries := state.ai.conversations
+	find := func(id int64) int {
+		for i, entry := range entries {
+			if entry.id() == id {
+				return i
+			}
+		}
+		t.Fatalf("history is missing conversation %d: %+v", id, entries)
+		return -1
+	}
+	savedIdx := find(savedOnly.ID)
+	if entries[savedIdx].live != nil {
+		t.Fatal("database-only conversation unexpectedly has a live instance")
+	}
+	state.aiPanelDeleteConversation(savedIdx)
+	if _, err := db.Conversation(savedOnly.ID); err == nil {
+		t.Fatal("deleted database-only conversation still in store")
+	}
+	if state.ai.selected == nil || state.ai.selected.conv != 0 {
+		t.Fatal("deleting a database-only row reset the unrelated selected conversation")
+	}
+
+	// 当前已保存会话本身对应的行（live == nil，通过数据库 ID 识别当前会话）。
+	state.ai.selected.conv = currentSaved.ID
+	state.ai.items = append(state.ai.items[:0], aiItem{kind: aiUser, text: "keep?"})
+	state.aiPanelLoadHistory()
+	entries = state.ai.conversations
+	currentIdx := find(currentSaved.ID)
+	if entries[currentIdx].live != nil {
+		t.Fatal("saved selected conversation row should have live == nil")
+	}
+	state.aiPanelDeleteConversation(currentIdx)
+	if _, err := db.Conversation(currentSaved.ID); err == nil {
+		t.Fatal("deleted current saved conversation still in store")
+	}
+	if state.ai.conv != 0 || len(state.ai.items) != 0 || state.ai.selected.conv != 0 {
+		t.Fatalf("deleting the selected saved conversation did not clear the current view: conv=%d items=%d selected.conv=%d",
+			state.ai.conv, len(state.ai.items), state.ai.selected.conv)
+	}
+
+	// 后台非当前会话（live != nil）删除时仍应从 background 移除并释放 session 标识。
+	background := &aiConversation{conv: backgroundSaved.ID, session: "", updated: state.wallNow(), convTitle: "background saved"}
+	state.ai.background = append(state.ai.background, background)
+	state.aiPanelLoadHistory()
+	entries = state.ai.conversations
+	bgIdx := find(backgroundSaved.ID)
+	state.aiPanelDeleteConversation(bgIdx)
+	if _, err := db.Conversation(backgroundSaved.ID); err == nil {
+		t.Fatal("deleted background conversation still in store")
+	}
+	if slices.Contains(state.ai.background, background) {
+		t.Fatal("deleted background conversation still in ai.background")
+	}
 }

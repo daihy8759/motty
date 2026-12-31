@@ -104,7 +104,7 @@ func TestIntegrationRealSSHPTYTracksCD(t *testing.T) {
 			if path != program {
 				t.Fatalf("ProbeShell path = %q, want %q", path, program)
 			}
-			line, err := h.conn.UploadIntegration(context.Background(), path, "pty-test-token", start)
+			line, err := h.conn.UploadIntegration(context.Background(), path, "pty-test-token", start, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -478,7 +478,7 @@ func startIntegratedShell(t *testing.T, h *harness, token, before string) *erase
 		s.w.shell.Write([]byte(before + "\r"))
 	}
 	path, _ := h.conn.ProbeShell(context.Background())
-	line, err := h.conn.UploadIntegration(context.Background(), path, token, "")
+	line, err := h.conn.UploadIntegration(context.Background(), path, token, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -641,7 +641,7 @@ func TestIntegrationFirstPromptSurvivesResizeBeforeRedraw(t *testing.T) {
 			})
 
 			path, _ := h.conn.ProbeShell(context.Background())
-			line, err := h.conn.UploadIntegration(context.Background(), path, token, "")
+			line, err := h.conn.UploadIntegration(context.Background(), path, token, "", "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1451,7 +1451,7 @@ func TestProbeShellRealNushell(t *testing.T) {
 	if kind != shellkind.Nushell {
 		t.Fatalf("ProbeShell = (%q, %v), want kind %v", path, kind, shellkind.Nushell)
 	}
-	if _, err := h.conn.UploadIntegration(context.Background(), path, "nu-token", ""); err == nil {
+	if _, err := h.conn.UploadIntegration(context.Background(), path, "nu-token", "", ""); err == nil {
 		t.Fatalf("UploadIntegration(%q) succeeded, want refusal for nushell", path)
 	}
 }

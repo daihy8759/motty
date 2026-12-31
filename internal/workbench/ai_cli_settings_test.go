@@ -45,7 +45,7 @@ func TestCodexModelDiscovery(t *testing.T) {
 	if _, model, err := s.aiModel(); err != nil || model != "codex-model-one" {
 		t.Fatalf("selected model = %q, %v", model, err)
 	}
-	if label, _ := s.aiModelText(); !strings.Contains(label, "Codex One") {
+	if label := s.aiCurrentModelLabel(); !strings.Contains(label, "Codex One") {
 		t.Fatalf("conversation label = %q", label)
 	}
 

@@ -114,7 +114,7 @@ func (g Gate) runJob(ctx context.Context, name string, raw []byte) Result {
 			return failure(err)
 		}
 		ctx, assessment := g.assessCommand(ctx, args.Session, args.Command)
-		if denied := g.ask(ctx, name, tools.Exec, args.Session, args.Command, assessment); denied != nil {
+		if denied := g.askCommand(ctx, name, args.Session, args.Command, args.Command, assessment); denied != nil {
 			return *denied
 		}
 		status, err := g.Backend.JobStart(ctx, args)

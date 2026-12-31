@@ -85,6 +85,13 @@ func (entry *commandPaletteEntry) folds() bool { return entry.header && entry.fo
 // keyboard pass over it.
 func (entry *commandPaletteEntry) isLabel() bool { return entry.header && !entry.folds() }
 
+func (entry *commandPaletteEntry) primaryName() string {
+	if entry.primary == "" {
+		return entry.label
+	}
+	return entry.primary
+}
+
 type commandPalette struct {
 	search   text.Editor
 	rawQuery string
@@ -140,23 +147,17 @@ type commandPalette struct {
 	// ctx is the workbench page's declaration context of the last paint; body
 	// declares the dialog into it, kept so a paint makes no closure.
 	body func()
-	// listOver records the list's rectangle and chromeOver paints the send
-	// form after the page laid the boxes they use out. They are kept so a paint
-	// makes no closure.
-	listOver, chromeOver func(*ui.DrawContext)
+	// listOver records the viewport for scroll and keyboard navigation.
+	listOver func(*ui.DrawContext)
 	// sort is the switch's value, derived from workspaces and recentConnectSort
 	// before every paint and written back by its choice.
-	sort connectSortChoice
-	// The boxes the declaration laid out, painted after the page ends: the list
-	// window the scroll area shows and the send form's controls. The search field
-	// is a page field, bound to the editor the palette keeps.
-	searchField  ui.Field
-	searchBound  bool
-	searchLabel  string
-	searchPlace  string
-	sendInputBox ui.Box
-	emptyText    string
-	bodyWidth    float32
+	sort        connectSortChoice
+	searchField ui.Field
+	searchBound bool
+	searchLabel string
+	searchPlace string
+	emptyText   string
+	bodyWidth   float32
 	// sortLeft, sortTop and sortHeight place the new-tab picker's
 	// default/workspaces/recent switch in the dialog's title row, relative to
 	// the dialog body the page declares.
@@ -266,7 +267,7 @@ func (state *State) rebuildCommandPalette() {
 			palette.add(messages.Tools.ImportSessions, hitImportSessions)
 		}
 		for _, host := range state.hosts {
-			palette.addDetailed(messages.Connect+" · "+host.Label, state.sessionAddress(host), hitConnectPickList.At(int(host.ID)))
+			palette.addDetailed(messages.Connect+" "+host.Label, state.sessionAddress(host), hitConnectPickList.At(int(host.ID)))
 			entry := &palette.entries[len(palette.entries)-1]
 			entry.primary = host.Label
 			entry.searchOnly = true
@@ -308,7 +309,9 @@ func (state *State) rebuildCommandPalette() {
 			palette.add(messages.Tools.RemoteContainersMenu, hitContainerToolsOpenOnly)
 			palette.add(messages.Tools.RemoteProcessesMenu, hitProcessToolsOpenOnly)
 		}
-		palette.add(messages.History.Title, hitHistoryOpen)
+		if state.historyPanelAllowed(state.deck.ActiveWorkspace()) {
+			palette.add(messages.History.Title, hitHistoryOpen)
+		}
 		palette.add(messages.Completion.Title, hitCompletionOpen)
 		palette.add(messages.ConnRetry, hitConnRetry)
 		palette.add(messages.ConnExportLog, hitConnExport)
@@ -416,10 +419,7 @@ func scorePaletteField(index int, field string, tier paletteMatchTier, compiled 
 // Primary names (without wrapper prefixes such as "Snippet: ") rank above group
 // or shortcut details, which rank above command bodies and full-label fallbacks.
 func scorePaletteEntry(index int, entry *commandPaletteEntry, compiled fuzzy.Query, minScore int, words []string) (commandPaletteMatch, bool) {
-	primary := entry.primary
-	if primary == "" {
-		primary = entry.label
-	}
+	primary := entry.primaryName()
 	if match, ok := scorePaletteField(index, primary, paletteMatchPrimary, compiled, minScore, words); ok {
 		return match, true
 	}
@@ -446,6 +446,33 @@ func scorePaletteEntry(index int, entry *commandPaletteEntry, compiled fuzzy.Que
 	return commandPaletteMatch{}, false
 }
 
+// scoreLiteralPaletteEntry keeps the name, detail and command ranking for
+// literal word matches. A match across fields still qualifies at the end.
+func scoreLiteralPaletteEntry(index int, entry *commandPaletteEntry, query string, words []string) (commandPaletteMatch, bool) {
+	if !matchesSearchWords(entry.search, words) {
+		return commandPaletteMatch{}, false
+	}
+	for _, candidate := range [...]struct {
+		field string
+		tier  paletteMatchTier
+	}{
+		{entry.primaryName(), paletteMatchPrimary},
+		{entry.detail, paletteMatchDetail},
+		{entry.command, paletteMatchExtra},
+	} {
+		field := strings.ToLower(candidate.field)
+		if !matchesSearchWords(field, words) {
+			continue
+		}
+		score := 1
+		if field == query {
+			score = 2
+		}
+		return commandPaletteMatch{index: index, tier: candidate.tier, score: score, length: len(candidate.field)}, true
+	}
+	return commandPaletteMatch{index: index, tier: paletteMatchExtra, length: len(entry.search)}, true
+}
+
 // matchesPinyinWords reports whether every keyword spells the name in pinyin,
 // the way the connect picker searches hosts, so "gj" finds 关机. A keyword that
 // is not lower-case Latin letters or digits is left to the text search; words
@@ -455,7 +482,8 @@ func matchesPinyinWords(name string, words []string) bool {
 		return false
 	}
 	for _, word := range words {
-		if !pinyinKeyword(word) || !pinyin.Match(name, word) {
+		normalized := normalizePinyinQuery(word)
+		if !pinyinKeyword(normalized) || !pinyin.Match(name, normalized) {
 			return false
 		}
 	}
@@ -479,7 +507,7 @@ func (state *State) refreshCommandPalette() {
 	var minScore int
 	if query != "" {
 		keywords = strings.Fields(query)
-		if !palette.connect {
+		if !palette.connect && !state.exactSearch {
 			compiled = fuzzy.Compile(rawQuery)
 			minScore = paletteQueryMinScore(rawQuery)
 		}
@@ -506,15 +534,20 @@ func (state *State) refreshCommandPalette() {
 		}
 		if query != "" {
 			if palette.connect {
-				if !matchesConnectWords(entry.search, entry.label, keywords) {
+				if !matchesConnectWordsMode(entry.search, entry.label, keywords, state.exactSearch) {
 					continue
 				}
 			} else {
-				match, ok := scorePaletteEntry(index, entry, compiled, minScore, keywords)
-				if !ok {
-					continue
+				var match commandPaletteMatch
+				var ok bool
+				if state.exactSearch {
+					match, ok = scoreLiteralPaletteEntry(index, entry, query, keywords)
+				} else {
+					match, ok = scorePaletteEntry(index, entry, compiled, minScore, keywords)
 				}
-				palette.matches = append(palette.matches, match)
+				if ok {
+					palette.matches = append(palette.matches, match)
+				}
 				continue
 			}
 		}
@@ -586,6 +619,7 @@ func (state *State) newHostFallback(rawQuery string) (commandPaletteEntry, bool)
 	if err != nil {
 		return commandPaletteEntry{}, false
 	}
+	parsed = state.resolveFileTarget(parsed)
 	for _, host := range state.hosts {
 		if strings.EqualFold(host.Label, typed) || strings.EqualFold(host.Address, typed) {
 			return commandPaletteEntry{}, false
@@ -615,6 +649,9 @@ func (state *State) openNewHostFromTarget(rawQuery string) {
 // parsed connection target.
 func (state *State) prefillHostDialogFromConnection(parsed connection) {
 	editor := &state.editor
+	if parsed.files && parsed.protocol == protocolSSH {
+		parsed.protocol = protocolSFTP
+	}
 	if parsed.protocol != editor.protocol {
 		editor.setProtocol(parsed.protocol)
 	}
@@ -659,14 +696,21 @@ func (palette *commandPalette) contentHeight() float32 {
 	return max(0, float32(len(palette.visible))*commandPaletteRowStep-4)
 }
 
+func (palette *commandPalette) viewportHeight() float32 {
+	if palette.snippets && palette.listRect.Height > 0 {
+		return palette.listRect.Height
+	}
+	return commandPaletteListHeight
+}
+
 func (palette *commandPalette) maxScroll() float32 {
-	return max(0, palette.contentHeight()-commandPaletteListHeight)
+	return max(0, palette.contentHeight()-palette.viewportHeight())
 }
 
 // follow scrolls just enough to reveal the selected row.
 func (palette *commandPalette) follow() {
 	top := float32(palette.selected) * commandPaletteRowStep
-	palette.scroll = min(max(palette.scroll, top+30-commandPaletteListHeight), top)
+	palette.scroll = min(max(palette.scroll, top+30-palette.viewportHeight()), top)
 	palette.scroll = min(max(palette.scroll, 0), palette.maxScroll())
 	if palette.scrollState != nil {
 		palette.scrollState.ScrollTo(palette.scroll)
@@ -756,7 +800,7 @@ func (state *State) clickCommandPalette(id gfx.ID) {
 
 func (state *State) executeCommandPalette(visible int) {
 	palette := &state.commandPalette
-	if visible >= len(palette.visible) {
+	if visible < 0 || visible >= len(palette.visible) {
 		return
 	}
 	entry := &palette.entries[palette.visible[visible]]
@@ -788,6 +832,14 @@ func (state *State) executeCommandPalette(visible int) {
 	target := palette.entries[palette.visible[visible]].target
 	if target.IsZero() {
 		return
+	}
+	// In batch mode neither a row click nor Return in the search field
+	// may fall through to execution on the active terminal.
+	if palette.snippets && state.snippetSend.target == sendAll {
+		if index, ok := target.In(hitSnippetSendList); ok {
+			state.fillSnippetSend(index)
+			return
+		}
 	}
 	switching, switchSession := palette.switching(), palette.switchSession
 	state.closeCommandPalette()
@@ -858,16 +910,20 @@ func (state *State) commandPaletteKey(event gfx.KeyEvent) (gfx.EventResult, bool
 	if palette.snippets {
 		// The send target is a page Choice in the body: its arrows are the
 		// page's. The other keys of the form stay the palette's.
-		if event.Target == hitSnippetSendInput {
-			if event.Key == gfx.KeyEnter && !event.Repeat {
-				state.submitSend()
-				return gfx.EventResult{Handled: true, Repaint: true}, true
+		if state.snippetSend.target == sendCurrent && event.Target == hitSnippetSendInput && event.Key == gfx.KeyEnter {
+			if !event.Release && !event.Repeat && !state.snippetSend.input.CompositionActive() {
+				if event.Modifiers == gfx.ModifierShift {
+					state.snippetSend.input.Insert("\n")
+				} else if event.Modifiers == 0 {
+					state.submitSend()
+				}
 			}
+			return gfx.EventResult{Handled: true, Repaint: true}, true
 		}
 	}
 	inSearch := event.Target == hitCommandPaletteSearch
 	focusedRow, inItems := palette.rowIndex(event.Target)
-	if inItems && palette.usesSnippetTree() {
+	if inItems && palette.snippets && focusedRow < len(palette.visible) {
 		palette.selected = focusedRow
 	}
 	if !inSearch && !inItems {
@@ -950,15 +1006,18 @@ func (state *State) commandPaletteKey(event gfx.KeyEvent) (gfx.EventResult, bool
 		if len(palette.visible) == 0 {
 			return gfx.EventResult{Handled: true}, true
 		}
-		selected = min(max(selected, 0), len(palette.visible)-1)
 		selected = palette.choiceAt(selected, direction)
 		if selected < 0 {
-			// The move ran past the end of the list: it lands on the last
-			// choice there is, not on nothing.
+			// New-tab arrows continue from the opposite edge. For page jumps
+			// and other palettes, scan back from the edge we just passed.
+			wrap := palette.connect && !palette.switching() && (event.Key == gfx.KeyUp || event.Key == gfx.KeyDown)
+			if !wrap {
+				direction = -direction
+			}
 			if direction > 0 {
-				selected = palette.choiceAt(len(palette.visible)-1, -1)
-			} else {
 				selected = palette.choiceAt(0, 1)
+			} else {
+				selected = palette.choiceAt(len(palette.visible)-1, -1)
 			}
 		}
 		if selected < 0 {

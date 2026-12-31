@@ -338,6 +338,7 @@ func (state *State) syncActiveSession() {
 	state.syncCachedWorkspacePane(workspaceID, paneID)
 	pane, ok := state.deck.Pane(workspaceID, paneID)
 	if !ok {
+		state.cancelCtrlCArm()
 		state.activeSessionID = 0
 		state.syncDetachedModules()
 		state.syncTerminalFocus()
@@ -351,6 +352,7 @@ func (state *State) syncActiveSession() {
 		state.ensureContextSFTP()
 	}
 	if previous != state.activeSessionID {
+		state.cancelCtrlCArm()
 		state.muxTerminalSwitched()
 	}
 	state.syncDetachedModules()
@@ -398,6 +400,9 @@ func (state *State) ensureContextSFTP() {
 	}
 	if session.isLocal() {
 		state.openSFTP(session)
+		return
+	}
+	if !session.needsFilePanelWorker() {
 		return
 	}
 	// This is the automatic path (after a restart that reconnected the session,
@@ -487,7 +492,7 @@ func (state *State) ensureSessionContextSFTP(session *Session) {
 	if session == nil {
 		return
 	}
-	if view := session.files; view != nil && (view.local || view.worker != nil) {
+	if !session.needsFilePanelWorker() {
 		return
 	}
 	if session.ID == state.activeSessionID {
