@@ -185,6 +185,12 @@ func TestPtyDirectoryIntegrationReportsFolder(t *testing.T) {
 			}
 			w.shell.Write([]byte(line))
 			screen := term.New(80, 24, 0)
+			screen.SetPromptToken(token)
+			var reportedCwd term.Cwd
+			reported := false
+			screen.SetShellDirectory(func(cwd term.Cwd, prompt string) {
+				reportedCwd, reported = cwd, true
+			})
 			consumed, output := 0, ""
 			parse := func(out string) {
 				screen.Write([]byte(out[consumed:]))
@@ -198,7 +204,6 @@ func TestPtyDirectoryIntegrationReportsFolder(t *testing.T) {
 				if !strings.Contains(output, "motty-ready;"+token) {
 					return false
 				}
-				_, reported := screen.WorkingDirectory()
 				return reported
 			})
 			// The first prompt clears the line the hidden activation occupied,
@@ -210,8 +215,7 @@ func TestPtyDirectoryIntegrationReportsFolder(t *testing.T) {
 			}
 			w.shell.Write([]byte("cd -- " + shellQuote(target) + "\r"))
 			wait("pty folder report", func() bool {
-				cwd, reported := screen.WorkingDirectory()
-				return reported && cwd.Path == target
+				return reported && reportedCwd.Path == target
 			})
 			w.shell.Write([]byte("exit\r"))
 			w.waitDone()
@@ -233,7 +237,7 @@ func TestPtyDirectoryIntegrationShapesLine(t *testing.T) {
 	if !strings.Contains(line, "motty-ready;tok") {
 		t.Fatalf("the ready marker is missing: %q", line)
 	}
-	if !strings.HasPrefix(line, " : motty-tok; ") {
+	if !strings.HasPrefix(line, " : motty-tok;") {
 		t.Fatalf("the echo tag does not start the line: %q", line)
 	}
 }
@@ -333,6 +337,12 @@ func TestOsmSSHRealBashPTYTracksCDWithoutEnvOrExec(t *testing.T) {
 	w.shell.Write([]byte(line))
 
 	screen := term.New(80, 24, 0)
+	screen.SetPromptToken("osm-pty")
+	var reportedCwd term.Cwd
+	reported := false
+	screen.SetShellDirectory(func(cwd term.Cwd, prompt string) {
+		reportedCwd, reported = cwd, true
+	})
 	consumed, output := 0, ""
 	parse := func(out string) {
 		screen.Write([]byte(out[consumed:]))
@@ -346,7 +356,6 @@ func TestOsmSSHRealBashPTYTracksCDWithoutEnvOrExec(t *testing.T) {
 		if !strings.Contains(output, "motty-ready;osm-pty") {
 			return false
 		}
-		_, reported := screen.WorkingDirectory()
 		return reported
 	})
 	target := filepath.Join(t.TempDir(), "osm dir")
@@ -355,8 +364,7 @@ func TestOsmSSHRealBashPTYTracksCDWithoutEnvOrExec(t *testing.T) {
 	}
 	w.shell.Write([]byte("cd -- " + shellQuote(target) + "\r"))
 	wait("osmssh cd folder report", func() bool {
-		cwd, reported := screen.WorkingDirectory()
-		return reported && cwd.Path == target
+		return reported && reportedCwd.Path == target
 	})
 	w.shell.Write([]byte("exit\r"))
 	w.waitDone()

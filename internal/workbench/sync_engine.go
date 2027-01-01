@@ -34,10 +34,26 @@ const (
 	// shorter than the sync timeout so a slow version write cannot consume the
 	// time the real upload needs.
 	syncVersionTimeout = 20 * time.Second
-	// versionKeep is how many replaced backups the file stores keep. Gist and
-	// repository history are not pruned by the app.
-	versionKeep = 10
+	// versionKeep is how many replaced backups the file stores keep unless the
+	// user chose another count. Gist and repository history are not pruned by
+	// the app.
+	versionKeep    = 10
+	minVersionKeep = 1
+	maxVersionKeep = 100
 )
+
+// normalizeVersionKeep returns the count of replaced backups a service keeps:
+// the stored count when it is inside the bounds the stepper allows, and the
+// default otherwise (nothing stored, or a damaged state file).
+func normalizeVersionKeep(value int) int {
+	if value < minVersionKeep || value > maxVersionKeep {
+		return versionKeep
+	}
+	return value
+}
+
+// syncKeepCount is how many replaced backups this installation keeps.
+func (state *State) syncKeepCount() int { return normalizeVersionKeep(state.syncKeepVersions) }
 
 // syncNow merges this computer's data with the server's. The network work is on
 // a goroutine; what touches the window's data is on the window's thread.
@@ -62,7 +78,7 @@ func (state *State) runSync(quiet bool) {
 	if !ok {
 		return
 	}
-	state.sync.working, state.sync.err, state.sync.runText = true, "", ""
+	state.sync.working, state.sync.err, state.sync.runText = true, nil, ""
 	state.sync.retryTag = ""
 	if !quiet {
 		state.status = state.messages.Tools.SyncWorking
@@ -141,6 +157,7 @@ func (state *State) syncMerge(store cloudsync.Store, password string, attempt in
 	ctx, cancel := context.WithTimeout(context.Background(), syncTimeout)
 	state.cancelSync = cancel
 	generation := state.syncGeneration
+	keep := state.syncKeepCount()
 	go func() {
 		defer cancel()
 		sealed, err := backup.Seal(*upload, password)
@@ -162,7 +179,7 @@ func (state *State) syncMerge(store cloudsync.Store, password string, attempt in
 		if err == nil {
 			if pruner, ok := store.(cloudsync.VersionPruner); ok {
 				pruneCtx, pruneCancel := context.WithTimeout(ctx, syncVersionTimeout)
-				_ = pruner.PruneVersions(pruneCtx, versionKeep)
+				_ = pruner.PruneVersions(pruneCtx, keep)
 				pruneCancel()
 			}
 		}
@@ -190,7 +207,7 @@ func (state *State) syncMerge(store cloudsync.Store, password string, attempt in
 }
 
 func (state *State) syncDone(tag, created string) {
-	state.sync.working, state.sync.err, state.sync.retries = false, "", 0
+	state.sync.working, state.sync.err, state.sync.retries = false, nil, 0
 	state.sync.etag, state.sync.last = tag, state.options.WallNow()
 	state.sync.retryTag = ""
 	state.sync.runText = ""
@@ -212,7 +229,7 @@ func (state *State) mergeRemote(remote backup.Document, missing bool) (*backup.D
 		return nil, errAppLocked
 	}
 	if !state.hasStore() {
-		return nil, errors.New(state.messages.Tools.SyncErrNoStore)
+		return nil, errSyncNoStore
 	}
 	if remote.Format > configFormat {
 		return nil, backup.ErrTooNew
